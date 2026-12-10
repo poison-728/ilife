@@ -161,26 +161,55 @@ export class WebDavBackend implements StorageBackend {
     return { data, etag: response.headers.get('ETag') };
   }
 
+  /**
+   * 确保目录存在。WebDAV 的 PUT 不会自动创建父目录，目录缺失时返回 409。
+   * 逐级 MKCOL，已存在（405）视为成功。
+   */
+  private async ensureDir(dir: string): Promise<void> {
+    const segments = dir.split('/').filter((s) => s !== '');
+    let current = '';
+    for (const segment of segments) {
+      current = current === '' ? segment : `${current}/${segment}`;
+      const response = await this.request(current, { method: 'MKCOL' });
+      // 201 创建成功；405 已存在。其它状态不致命——最终由 PUT 的结果裁决。
+      if (response.status !== 201 && response.status !== 405 && response.status !== 200) {
+        return;
+      }
+    }
+  }
+
   async writeFile(path: string, data: string, ifMatch?: string | null): Promise<string> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json; charset=utf-8',
     };
-    if (ifMatch === null) {
-      headers['If-None-Match'] = '*'; // 要求文件必须不存在
-    } else if (typeof ifMatch === 'string') {
-      headers['If-Match'] = ifMatch; // 要求 ETag 匹配
+    // 实测（2026-12-10）：坚果云支持 If-Match，错误 ETag 会返回 412；
+    // 但**不支持 If-None-Match**——重复创建返回 204 而非 412，条件被忽略。
+    // 因此 null（创建语义）退化为无条件写。这个竞态只存在于「同一成员的另一台设备
+    // 同时首次创建同一分片」，概率极低且后果可控，故接受。
+    if (typeof ifMatch === 'string') {
+      headers['If-Match'] = ifMatch;
     }
 
-    const response = await this.request(path, { method: 'PUT', headers, body: data });
+    let response = await this.request(path, { method: 'PUT', headers, body: data });
 
-    if (response.status === 412 || response.status === 409) {
+    if (response.status === 409) {
+      // 409 = 父目录不存在。补建目录后重试一次。
+      const lastSlash = path.lastIndexOf('/');
+      if (lastSlash > 0) {
+        await this.ensureDir(path.slice(0, lastSlash));
+        response = await this.request(path, { method: 'PUT', headers, body: data });
+      }
+    }
+
+    if (response.status === 412) {
       throw new PreconditionFailedError(path);
     }
     if (!response.ok) throw new Error(`写入失败: HTTP ${response.status}`);
 
     const etag = response.headers.get('ETag');
     if (etag === null) {
-      // 服务端未返回 ETag 时，回读一次以取得它；否则下一次条件写无从谈起
+      // 实测：坚果云的 PUT 响应**不返回 ETag**，必须回读一次。
+      // 不回读就没有下一次条件写的依据，同步保护会失效。
       const reread = await this.readFile(path);
       if (reread.etag === null) throw new Error('写入成功但无法取得 ETag，后续同步将无法保证安全');
       return reread.etag;

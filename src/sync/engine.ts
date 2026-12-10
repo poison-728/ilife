@@ -50,6 +50,8 @@ export async function sync(
 
   // ── 阶段一：拉取并合并 ────────────────────────────────────────────
   const files = await backend.listFiles(options.dir);
+  /** 记录本次读取到的 ETag，推送阶段用作条件写的依据 */
+  const etagByPath = new Map<string, string | null>();
 
   for (const file of files) {
     const fileName = file.path.split('/').pop() ?? '';
@@ -64,6 +66,7 @@ export async function sync(
       continue;
     }
     if (raw.data === null) continue; // 列目录与读取之间被删了
+    etagByPath.set(file.path, raw.etag);
 
     let changeFile: ChangeFile;
     try {
@@ -115,7 +118,10 @@ export async function sync(
     const path = joinPath(options.dir, buildChangeFileName(options.memberId, year));
 
     let attempt = 0;
-    let ifMatch: string | null | undefined = undefined;
+    // 首次写入必须带条件，不能无条件写：
+    // 同一成员的另一台设备可能刚好也在写这个文件，无条件写会让两者互相覆盖。
+    // 阶段一已读过该文件，直接复用其 ETag，省一次请求。
+    let ifMatch: string | null | undefined = etagByPath.get(path) ?? undefined;
 
     while (attempt <= maxRetries) {
       // 每次尝试都重新读取本地全量：冲突意味着别的设备刚写过，

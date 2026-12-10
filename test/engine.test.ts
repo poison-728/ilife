@@ -529,7 +529,7 @@ describe('WebDAV 响应解析', () => {
     await expect(backend.listFiles('family')).rejects.toThrow(/1800/);
   });
 
-  it('条件写：创建时用 If-None-Match，更新时用 If-Match', async () => {
+  it('条件写：带 ETag 时用 If-Match；坚果云不支持 If-None-Match，故创建退化为无条件写', async () => {
     const calls: RequestInit[] = [];
     const fakeFetch: typeof fetch = async (_url, init) => {
       calls.push(init ?? {});
@@ -542,11 +542,45 @@ describe('WebDAV 响应解析', () => {
       fetchImpl: fakeFetch,
     });
 
+    // 实测坚果云忽略 If-None-Match（重复创建返回 204 而非 412），因此不再发送该头
     await backend.writeFile('family/x.json', '{}', null);
-    expect((calls[0]!.headers as Record<string, string>)['If-None-Match']).toBe('*');
+    expect((calls[0]!.headers as Record<string, string>)['If-None-Match']).toBeUndefined();
+    expect((calls[0]!.headers as Record<string, string>)['If-Match']).toBeUndefined();
 
     await backend.writeFile('family/x.json', '{}', '"old"');
     expect((calls[1]!.headers as Record<string, string>)['If-Match']).toBe('"old"');
+  });
+
+  it('PUT 响应不带 ETag 时回读一次以取得它（坚果云实测行为）', async () => {
+    let call = 0;
+    const fakeFetch: typeof fetch = async () => {
+      call += 1;
+      // 第一次 PUT 不返回 ETag；第二次是回读的 GET
+      if (call === 1) return new Response(null, { status: 204 });
+      return new Response('{"v":1}', { status: 200, headers: { ETag: 'abc123' } });
+    };
+    const backend = new WebDavBackend({
+      baseUrl: 'https://dav.example.com/dav',
+      username: 'u',
+      password: 'p',
+      fetchImpl: fakeFetch,
+    });
+
+    const etag = await backend.writeFile('family/x.json', '{}', '"old"');
+    expect(etag).toBe('abc123');
+    expect(call).toBe(2); // 确认确实回读了一次
+  });
+
+  it('回读也拿不到 ETag 时抛错，而不是静默返回 undefined', async () => {
+    const fakeFetch: typeof fetch = async () => new Response(null, { status: 204 });
+    const backend = new WebDavBackend({
+      baseUrl: 'https://dav.example.com/dav',
+      username: 'u',
+      password: 'p',
+      fetchImpl: fakeFetch,
+    });
+    // PUT 成功但回读 GET 返回 204（无 ETag 头）→ 必须报错
+    await expect(backend.writeFile('family/x.json', '{}', '"old"')).rejects.toThrow(/ETag/);
   });
 
   it('412 响应转换为 PreconditionFailedError', async () => {
