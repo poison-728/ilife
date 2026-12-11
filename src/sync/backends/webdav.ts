@@ -10,7 +10,7 @@
  * 否则安卓端只报一句没有线索的 "Network request failed"。
  */
 
-import { PreconditionFailedError, type FileInfo, type ReadResult, type StorageBackend } from '../types.js';
+import { PreconditionFailedError, type FileInfo, type ReadResult, type StorageBackend } from '../types';
 
 export class RateLimitError extends Error {
   override readonly name = 'RateLimitError';

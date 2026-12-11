@@ -1,0 +1,183 @@
+/**
+ * 表结构与迁移。
+ *
+ * 设计要点：
+ *   - 所有业务表统一带 uuid / updated_at / deleted_at，这是同步契约
+ *   - 金额一律 INTEGER（分），绝不用 REAL
+ *   - 软删除：不物理删除，靠 deleted_at 墓碑同步
+ *   - CHECK 约束把非法值挡在库外，不依赖应用层自觉
+ *
+ * 迁移策略：按版本号顺序执行，已执行的跳过。
+ * 改表结构必须新增一个迁移，不要改已有迁移——已装机的用户跑不到旧版本。
+ */
+
+import type { SqliteDriver } from './driver';
+import { backfillSubCategories, migrateDefaultAccounts } from './backfill';
+
+/** 当前 schema 版本。新增迁移时 +1。 */
+export const SCHEMA_VERSION = 3;
+
+interface Migration {
+  version: number;
+  name: string;
+  /** 纯 SQL 迁移。数据补齐这类需要判断逻辑的迁移用 run，两者二选一。 */
+  sql?: string;
+  /** 需要应用层判断的迁移（生成 uuid、按名字匹配预设等） */
+  run?: (db: SqliteDriver, now: number) => void;
+}
+
+const MIGRATIONS: Migration[] = [
+  {
+    version: 1,
+    name: '初始表结构',
+    sql: `
+      CREATE TABLE IF NOT EXISTS members (
+        id          TEXT PRIMARY KEY,
+        nickname    TEXT NOT NULL,
+        avatar      TEXT NOT NULL DEFAULT '',
+        is_me       INTEGER NOT NULL DEFAULT 0 CHECK (is_me IN (0, 1)),
+        created_at  INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS ledgers (
+        uuid            TEXT PRIMARY KEY,
+        type            TEXT NOT NULL CHECK (type IN ('personal', 'family')),
+        owner_member_id TEXT,
+        name            TEXT NOT NULL,
+        currency        TEXT NOT NULL DEFAULT 'CNY',
+        updated_at      INTEGER NOT NULL,
+        deleted_at      INTEGER
+      );
+
+      CREATE TABLE IF NOT EXISTS accounts (
+        uuid            TEXT PRIMARY KEY,
+        ledger_uuid     TEXT NOT NULL,
+        name            TEXT NOT NULL,
+        type            TEXT NOT NULL,
+        initial_balance INTEGER NOT NULL DEFAULT 0,
+        sort_order      INTEGER NOT NULL DEFAULT 0,
+        updated_at      INTEGER NOT NULL,
+        deleted_at      INTEGER
+      );
+
+      CREATE TABLE IF NOT EXISTS categories (
+        uuid        TEXT PRIMARY KEY,
+        ledger_uuid TEXT NOT NULL,
+        parent_uuid TEXT,
+        name        TEXT NOT NULL,
+        kind        TEXT NOT NULL CHECK (kind IN ('expense', 'income')),
+        icon        TEXT NOT NULL DEFAULT '',
+        color       TEXT NOT NULL DEFAULT '',
+        sort_order  INTEGER NOT NULL DEFAULT 0,
+        updated_at  INTEGER NOT NULL,
+        deleted_at  INTEGER
+      );
+
+      CREATE TABLE IF NOT EXISTS transactions (
+        uuid            TEXT PRIMARY KEY,
+        ledger_uuid     TEXT NOT NULL,
+        account_uuid    TEXT NOT NULL,
+        to_account_uuid TEXT,
+        category_uuid   TEXT,
+        type            TEXT NOT NULL CHECK (type IN ('expense', 'income', 'transfer')),
+        amount          INTEGER NOT NULL CHECK (amount > 0),
+        occurred_on     TEXT NOT NULL,
+        note            TEXT NOT NULL DEFAULT '',
+        created_by      TEXT NOT NULL,
+        updated_by      TEXT NOT NULL,
+        created_at      INTEGER NOT NULL,
+        updated_at      INTEGER NOT NULL,
+        deleted_at      INTEGER
+      );
+
+      CREATE TABLE IF NOT EXISTS goals (
+        uuid           TEXT PRIMARY KEY,
+        ledger_uuid    TEXT NOT NULL,
+        name           TEXT NOT NULL,
+        target_amount  INTEGER NOT NULL CHECK (target_amount > 0),
+        current_amount INTEGER NOT NULL DEFAULT 0,
+        deadline       TEXT,
+        status         TEXT NOT NULL DEFAULT 'active'
+                       CHECK (status IN ('active', 'done', 'archived')),
+        updated_at     INTEGER NOT NULL,
+        deleted_at     INTEGER
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_tx_ledger_date
+        ON transactions(ledger_uuid, occurred_on);
+      CREATE INDEX IF NOT EXISTS idx_tx_ledger_creator
+        ON transactions(ledger_uuid, created_by);
+      CREATE INDEX IF NOT EXISTS idx_tx_ledger_category
+        ON transactions(ledger_uuid, category_uuid);
+      CREATE INDEX IF NOT EXISTS idx_accounts_ledger
+        ON accounts(ledger_uuid);
+      CREATE INDEX IF NOT EXISTS idx_categories_ledger
+        ON categories(ledger_uuid, parent_uuid);
+      CREATE INDEX IF NOT EXISTS idx_goals_ledger
+        ON goals(ledger_uuid);
+    `,
+  },
+  {
+    version: 2,
+    name: '交易增加子分类',
+    sql: `
+      -- 子分类是「更详细的标签」，与主分类并列存放在交易上。
+      -- 不采用「只存子分类、父分类靠 parent_uuid 推导」的做法：
+      -- 那样一旦子分类改归属，历史数据的统计口径会跟着变。
+      ALTER TABLE transactions ADD COLUMN sub_category_uuid TEXT;
+
+      CREATE INDEX IF NOT EXISTS idx_tx_ledger_subcategory
+        ON transactions(ledger_uuid, sub_category_uuid);
+    `,
+  },
+  {
+    version: 3,
+    name: '补齐子分类预设与默认账户',
+    run: (db, now) => {
+      // v2 只给交易表加了列，没有给「已经播种过的分类」补建子分类。
+      // 存量用户升级后子分类是空的，记账页因此不显示细分行——这里补上。
+      backfillSubCategories(db, now);
+      // 默认账户从「现金/银行卡/电子钱包」改为「现金/微信/支付宝」。
+      // 旧「电子钱包」就地改名为微信（uuid 不变，已有交易照常指向它）。
+      migrateDefaultAccounts(db, now);
+    },
+  },
+];
+
+/** 应用所有未执行的迁移，返回最终版本号 */
+export function migrate(db: SqliteDriver): number {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schema_meta (
+      key   TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+  `);
+
+  const row = db.get<{ value: string }>(
+    `SELECT value FROM schema_meta WHERE key = 'version'`,
+  );
+  const current = row === null ? 0 : Number(row.value);
+
+  const pending = MIGRATIONS.filter((m) => m.version > current).sort(
+    (a, b) => a.version - b.version,
+  );
+
+  for (const migration of pending) {
+    // 每个迁移单独一个事务：失败时该迁移整体回滚，不会留下半截表
+    db.transaction(() => {
+      if (migration.sql !== undefined) {
+        db.exec(migration.sql);
+      }
+      if (migration.run !== undefined) {
+        migration.run(db, Date.now());
+      }
+      db.run(
+        `INSERT INTO schema_meta (key, value) VALUES ('version', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        [String(migration.version)],
+      );
+    });
+  }
+
+  return pending.length === 0 ? current : pending[pending.length - 1]!.version;
+}

@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
-import { PreconditionFailedError, type FileInfo, type ReadResult, type StorageBackend } from '../types.js';
+import { PreconditionFailedError, type FileInfo, type ReadResult, type StorageBackend } from '../types';
 
 function etagOf(content: string): string {
   return `"${createHash('sha256').update(content).digest('hex').slice(0, 32)}"`;

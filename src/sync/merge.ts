@@ -10,7 +10,7 @@
  * 第三条靠「同一条记录裁决结果稳定」保证。
  */
 
-import type { SyncEntity } from './types.js';
+import type { SyncEntity } from './types';
 
 /**
  * 稳定序列化：对象键按字典序排序，保证同一份数据在任何设备上序列化结果一致。

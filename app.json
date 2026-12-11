@@ -1,0 +1,24 @@
+{
+  "expo": {
+    "name": "家庭账本",
+    "slug": "ilife-ledger",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "ilife",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.ilife.ledger"
+    },
+    "android": {
+      "package": "com.ilife.ledger",
+      "edgeToEdgeEnabled": true
+    },
+    "plugins": [
+      "expo-sharing",
+      "expo-sqlite",
+      "expo-status-bar"
+    ]
+  }
+}

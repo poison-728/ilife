@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { compareVersion, isTombstone, mergeEntities, pickWinner, stableStringify } from '../src/sync/merge.js';
-import type { SyncEntity } from '../src/sync/types.js';
+import { compareVersion, isTombstone, mergeEntities, pickWinner, stableStringify } from '../src/sync/merge';
+import type { SyncEntity } from '../src/sync/types';
 
 function entity(uuid: string, updatedAt: number, extra: Record<string, unknown> = {}): SyncEntity {
   return { uuid, updatedAt, deletedAt: null, ...extra } as SyncEntity;

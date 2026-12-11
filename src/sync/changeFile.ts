@@ -6,7 +6,7 @@
  * 由调用方决定保留原文件并告警，绝不能静默当成空数据合并进来。
  */
 
-import { ENTITY_TYPES, type ChangeFile, type EntityType, type SyncEntity } from './types.js';
+import { ENTITY_TYPES, type ChangeFile, type EntityType, type SyncEntity } from './types';
 
 /** 变更文件格式版本。结构不兼容时递增。 */
 export const CHANGE_FILE_VERSION = 1;

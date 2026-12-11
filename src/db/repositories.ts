@@ -1,0 +1,349 @@
+/**
+ * 业务查询。
+ *
+ * 与同步存储的分工：
+ *   - syncStore.ts  —— 给同步引擎用，读全部（含墓碑）、整行替换
+ *   - 本文件        —— 给界面用，默认排除已删除记录，提供按账本/月份等维度的查询
+ *
+ * 余额、统计等计算**不在这里**做，那些是 domain 层的纯函数。
+ * 这里只负责存取，不负责算——把计算和存取分开，才能对计算写单元测试。
+ */
+
+import type { SqliteDriver, SqlParam } from './driver';
+import { SPECS } from './mappers';
+import type { Member } from '../domain/types';
+import type { Account, Category, Goal, Ledger, Transaction } from '../domain/types';
+
+function mapAll<T>(rows: Record<string, unknown>[], fromRow: (r: Record<string, unknown>) => T): T[] {
+  return rows.map(fromRow);
+}
+
+export class Repositories {
+  constructor(private readonly db: SqliteDriver) {}
+
+  // ── 成员（本地，不同步）────────────────────────────────────────
+
+  getMe(): Member | null {
+    const row = this.db.get<Record<string, unknown>>(
+      `SELECT * FROM members WHERE is_me = 1 LIMIT 1`,
+    );
+    if (row === null) return null;
+    return {
+      id: String(row['id']),
+      nickname: String(row['nickname']),
+      avatar: String(row['avatar'] ?? ''),
+      isMe: true,
+      createdAt: Number(row['created_at']),
+    };
+  }
+
+  saveMe(member: Member): void {
+    this.db.transaction(() => {
+      this.db.run(`DELETE FROM members WHERE is_me = 1`);
+      this.db.run(
+        `INSERT INTO members (id, nickname, avatar, is_me, created_at) VALUES (?, ?, ?, 1, ?)`,
+        [member.id, member.nickname, member.avatar, member.createdAt],
+      );
+    });
+  }
+
+  // ── 账本 ──────────────────────────────────────────────────────
+
+  listLedgers(): Ledger[] {
+    const rows = this.db.all<Record<string, unknown>>(
+      `SELECT * FROM ledgers WHERE deleted_at IS NULL ORDER BY type DESC, name`,
+    );
+    return mapAll(rows, SPECS.ledgers.fromRow);
+  }
+
+  getLedger(uuid: string): Ledger | null {
+    const row = this.db.get<Record<string, unknown>>(
+      `SELECT * FROM ledgers WHERE uuid = ? AND deleted_at IS NULL`,
+      [uuid],
+    );
+    return row === null ? null : (SPECS.ledgers.fromRow(row) as Ledger);
+  }
+
+  saveLedger(ledger: Ledger): void {
+    this.db.run(
+      `INSERT INTO ledgers (uuid, type, owner_member_id, name, currency, updated_at, deleted_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(uuid) DO UPDATE SET
+         type = excluded.type, owner_member_id = excluded.owner_member_id,
+         name = excluded.name, currency = excluded.currency,
+         updated_at = excluded.updated_at, deleted_at = excluded.deleted_at`,
+      [
+        ledger.uuid,
+        ledger.type,
+        ledger.ownerMemberId,
+        ledger.name,
+        ledger.currency,
+        ledger.updatedAt,
+        ledger.deletedAt,
+      ],
+    );
+  }
+
+  // ── 账户 ──────────────────────────────────────────────────────
+
+  listAccounts(ledgerUuid: string): Account[] {
+    const rows = this.db.all<Record<string, unknown>>(
+      `SELECT * FROM accounts
+       WHERE ledger_uuid = ? AND deleted_at IS NULL
+       ORDER BY sort_order, uuid`,
+      [ledgerUuid],
+    );
+    return mapAll(rows, SPECS.accounts.fromRow);
+  }
+
+  saveAccount(account: Account): void {
+    this.db.run(
+      `INSERT INTO accounts (uuid, ledger_uuid, name, type, initial_balance, sort_order, updated_at, deleted_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(uuid) DO UPDATE SET
+         ledger_uuid = excluded.ledger_uuid, name = excluded.name, type = excluded.type,
+         initial_balance = excluded.initial_balance, sort_order = excluded.sort_order,
+         updated_at = excluded.updated_at, deleted_at = excluded.deleted_at`,
+      [
+        account.uuid,
+        account.ledgerUuid,
+        account.name,
+        account.type,
+        account.initialBalance,
+        account.sortOrder,
+        account.updatedAt,
+        account.deletedAt,
+      ],
+    );
+  }
+
+  /**
+   * 软删除账户。
+   *
+   * 物理删除会让同步对端把「删除」当成「从未存在」重新插回来；
+   * 而且已记的交易仍然引用这个 uuid，物理删除后明细页只能显示「账户」。
+   * 软删除保留记录，界面上按 deleted_at 过滤即可。
+   */
+  softDeleteAccount(uuid: string, now: number): void {
+    this.db.run(`UPDATE accounts SET deleted_at = ?, updated_at = ? WHERE uuid = ?`, [
+      now,
+      now,
+      uuid,
+    ]);
+  }
+
+  /** 引用某账户的未删除交易笔数（作为付款方或转账目标），删除账户前用来提示用户 */
+  countTransactionsForAccount(uuid: string): number {
+    const row = this.db.get<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM transactions
+        WHERE deleted_at IS NULL AND (account_uuid = ? OR to_account_uuid = ?)`,
+      [uuid, uuid],
+    );
+    return row === null ? 0 : row.n;
+  }
+
+  // ── 分类 ──────────────────────────────────────────────────────
+
+  listCategories(ledgerUuid: string): Category[] {
+    const rows = this.db.all<Record<string, unknown>>(
+      `SELECT * FROM categories
+       WHERE ledger_uuid = ? AND deleted_at IS NULL
+       ORDER BY sort_order, uuid`,
+      [ledgerUuid],
+    );
+    return mapAll(rows, SPECS.categories.fromRow);
+  }
+
+  saveCategory(category: Category): void {
+    this.db.run(
+      `INSERT INTO categories (uuid, ledger_uuid, parent_uuid, name, kind, icon, color, sort_order, updated_at, deleted_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(uuid) DO UPDATE SET
+         ledger_uuid = excluded.ledger_uuid, parent_uuid = excluded.parent_uuid,
+         name = excluded.name, kind = excluded.kind, icon = excluded.icon,
+         color = excluded.color, sort_order = excluded.sort_order,
+         updated_at = excluded.updated_at, deleted_at = excluded.deleted_at`,
+      [
+        category.uuid,
+        category.ledgerUuid,
+        category.parentUuid,
+        category.name,
+        category.kind,
+        category.icon,
+        category.color,
+        category.sortOrder,
+        category.updatedAt,
+        category.deletedAt,
+      ],
+    );
+  }
+
+  // ── 交易 ──────────────────────────────────────────────────────
+
+  listTransactions(ledgerUuid: string): Transaction[] {
+    const rows = this.db.all<Record<string, unknown>>(
+      `SELECT * FROM transactions
+       WHERE ledger_uuid = ? AND deleted_at IS NULL
+       ORDER BY occurred_on DESC, created_at DESC`,
+      [ledgerUuid],
+    );
+    return mapAll(rows, SPECS.transactions.fromRow);
+  }
+
+  /** 某个月份的交易，用于统计页 */
+  listTransactionsInMonth(ledgerUuid: string, month: string): Transaction[] {
+    const rows = this.db.all<Record<string, unknown>>(
+      `SELECT * FROM transactions
+       WHERE ledger_uuid = ? AND deleted_at IS NULL
+         AND substr(occurred_on, 1, 7) = ?
+       ORDER BY occurred_on DESC, created_at DESC`,
+      [ledgerUuid, month],
+    );
+    return mapAll(rows, SPECS.transactions.fromRow);
+  }
+
+  getTransaction(uuid: string): Transaction | null {
+    const row = this.db.get<Record<string, unknown>>(
+      `SELECT * FROM transactions WHERE uuid = ?`,
+      [uuid],
+    );
+    return row === null ? null : (SPECS.transactions.fromRow(row) as Transaction);
+  }
+
+  saveTransaction(tx: Transaction): void {
+    this.db.run(
+      `INSERT INTO transactions (
+         uuid, ledger_uuid, account_uuid, to_account_uuid, category_uuid, sub_category_uuid,
+         type, amount, occurred_on, note, created_by, updated_by,
+         created_at, updated_at, deleted_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(uuid) DO UPDATE SET
+         ledger_uuid = excluded.ledger_uuid, account_uuid = excluded.account_uuid,
+         to_account_uuid = excluded.to_account_uuid, category_uuid = excluded.category_uuid,
+         sub_category_uuid = excluded.sub_category_uuid,
+         type = excluded.type, amount = excluded.amount, occurred_on = excluded.occurred_on,
+         note = excluded.note, updated_by = excluded.updated_by,
+         updated_at = excluded.updated_at, deleted_at = excluded.deleted_at`,
+      [
+        tx.uuid,
+        tx.ledgerUuid,
+        tx.accountUuid,
+        tx.toAccountUuid,
+        tx.categoryUuid,
+        tx.subCategoryUuid,
+        tx.type,
+        tx.amount,
+        tx.occurredOn,
+        tx.note,
+        tx.createdBy,
+        tx.updatedBy,
+        tx.createdAt,
+        tx.updatedAt,
+        tx.deletedAt,
+      ],
+    );
+  }
+
+  /** 软删除：只置墓碑，不物理删。物理删除会让对端把这条当成「从未存在」重新插入。 */
+  softDeleteTransaction(uuid: string, now: number, updatedBy: string): void {
+    this.db.run(
+      `UPDATE transactions SET deleted_at = ?, updated_at = ?, updated_by = ? WHERE uuid = ?`,
+      [now, now, updatedBy, uuid],
+    );
+  }
+
+  // ── 目标 ──────────────────────────────────────────────────────
+
+  listGoals(ledgerUuid: string): Goal[] {
+    const rows = this.db.all<Record<string, unknown>>(
+      `SELECT * FROM goals
+       WHERE ledger_uuid = ? AND deleted_at IS NULL
+       ORDER BY updated_at DESC`,
+      [ledgerUuid],
+    );
+    return mapAll(rows, SPECS.goals.fromRow);
+  }
+
+  saveGoal(goal: Goal): void {
+    this.db.run(
+      `INSERT INTO goals (uuid, ledger_uuid, name, target_amount, current_amount, deadline, status, updated_at, deleted_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(uuid) DO UPDATE SET
+         ledger_uuid = excluded.ledger_uuid, name = excluded.name,
+         target_amount = excluded.target_amount, current_amount = excluded.current_amount,
+         deadline = excluded.deadline, status = excluded.status,
+         updated_at = excluded.updated_at, deleted_at = excluded.deleted_at`,
+      [
+        goal.uuid,
+        goal.ledgerUuid,
+        goal.name,
+        goal.targetAmount,
+        goal.currentAmount,
+        goal.deadline,
+        goal.status,
+        goal.updatedAt,
+        goal.deletedAt,
+      ],
+    );
+  }
+
+  // ── 初始化 ────────────────────────────────────────────────────
+
+  /**
+   * 首次启动的种子数据：个人账本 + 默认分类 + 默认账户。
+   * 幂等：已有账本时直接返回，不重复播种。
+   */
+  seedIfEmpty(params: {
+    memberId: string;
+    ledgerUuid: string;
+    ledgerName: string;
+    categories: readonly Omit<Category, 'ledgerUuid' | 'updatedAt' | 'deletedAt'>[];
+    accounts: readonly Omit<Account, 'ledgerUuid' | 'updatedAt' | 'deletedAt'>[];
+    now: number;
+  }): boolean {
+    if (this.listLedgers().length > 0) return false;
+
+    this.db.transaction(() => {
+      this.saveLedger({
+        uuid: params.ledgerUuid,
+        updatedAt: params.now,
+        deletedAt: null,
+        type: 'personal',
+        ownerMemberId: params.memberId,
+        name: params.ledgerName,
+        currency: 'CNY',
+      });
+
+      for (const c of params.categories) {
+        this.saveCategory({
+          ...c,
+          ledgerUuid: params.ledgerUuid,
+          updatedAt: params.now,
+          deletedAt: null,
+        });
+      }
+
+      for (const a of params.accounts) {
+        this.saveAccount({
+          ...a,
+          ledgerUuid: params.ledgerUuid,
+          updatedAt: params.now,
+          deletedAt: null,
+        });
+      }
+    });
+
+    return true;
+  }
+
+  /** 统计记录数，用于调试与验收抽查 */
+  countTransactions(ledgerUuid: string): number {
+    const row = this.db.get<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM transactions WHERE ledger_uuid = ? AND deleted_at IS NULL`,
+      [ledgerUuid],
+    );
+    return row === null ? 0 : row.n;
+  }
+}
+
+export type { SqlParam };

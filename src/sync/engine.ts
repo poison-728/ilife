@@ -18,8 +18,8 @@ import {
   serializeChangeFile,
   yearOf,
   ChangeFileParseError,
-} from './changeFile.js';
-import { mergeEntities } from './merge.js';
+} from './changeFile';
+import { mergeEntities } from './merge';
 import {
   ENTITY_TYPES,
   type ChangeFile,
@@ -29,7 +29,7 @@ import {
   type SyncEntity,
   type SyncOptions,
   type SyncReport,
-} from './types.js';
+} from './types';
 
 /** 可选的 ETag 缓存：文件没变就跳过下载，用于节省流量与请求次数（坚果云每 30 分钟限 600 次请求） */
 export interface EtagCache {

@@ -1,0 +1,91 @@
+/**
+ * 业务实体类型。
+ *
+ * 所有实体都继承同步契约（uuid / updatedAt / deletedAt），
+ * 这样同步引擎对它们一视同仁，新增实体类型无需改同步代码。
+ */
+
+import type { SyncEntity } from '../sync/types';
+import type { AccountTypeKey } from '../constants/presets';
+
+export type LedgerType = 'personal' | 'family';
+export type TransactionType = 'expense' | 'income' | 'transfer';
+export type CategoryKind = 'expense' | 'income';
+export type GoalStatus = 'active' | 'done' | 'archived';
+
+export interface Ledger extends SyncEntity {
+  type: LedgerType;
+  /** 个人账本必填；家庭账本为 null */
+  ownerMemberId: string | null;
+  name: string;
+  currency: 'CNY';
+}
+
+export interface Account extends SyncEntity {
+  ledgerUuid: string;
+  name: string;
+  type: AccountTypeKey;
+  /** 初始余额（分）。负债类账户表示初始欠款 */
+  initialBalance: number;
+  sortOrder: number;
+}
+
+export interface Category extends SyncEntity {
+  ledgerUuid: string;
+  /** 父分类；顶级分类为 null。子分类的 kind 继承自父分类 */
+  parentUuid: string | null;
+  name: string;
+  kind: CategoryKind;
+  icon: string;
+  color: string;
+  sortOrder: number;
+}
+
+export interface Transaction extends SyncEntity {
+  ledgerUuid: string;
+  accountUuid: string;
+  /** 转账目标账户；非转账时为 null */
+  toAccountUuid: string | null;
+  /** 主分类；转账时为 null */
+  categoryUuid: string | null;
+  /**
+   * 子分类（可选）。
+   * 与主分类并列存放而非「只存子分类、父分类靠推导」——
+   * 后者在子分类改归属时会让历史数据的统计口径跟着变。
+   * 约束：非空时，其父分类必须等于 categoryUuid。
+   */
+  subCategoryUuid: string | null;
+  type: TransactionType;
+  /** 金额（分），恒为正数；方向由 type 决定 */
+  amount: number;
+  /** 记账日期，格式 YYYY-MM-DD（本地日历日，不做时区换算） */
+  occurredOn: string;
+  note: string;
+  createdBy: string;
+  updatedBy: string;
+  createdAt: number;
+}
+
+export interface Goal extends SyncEntity {
+  ledgerUuid: string;
+  name: string;
+  targetAmount: number;
+  currentAmount: number;
+  /** 格式 YYYY-MM-DD，可为空 */
+  deadline: string | null;
+  status: GoalStatus;
+}
+
+/** 本地成员标识（不同步） */
+export interface Member {
+  id: string;
+  nickname: string;
+  avatar: string;
+  isMe: boolean;
+  createdAt: number;
+}
+
+/** 未删除的实体集合，供业务层使用 */
+export function isLive(entity: SyncEntity): boolean {
+  return entity.deletedAt === null;
+}

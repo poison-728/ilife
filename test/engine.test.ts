@@ -4,11 +4,11 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { LocalFolderBackend } from '../src/sync/backends/localFolder.js';
-import { parsePropfindResponse, WebDavBackend } from '../src/sync/backends/webdav.js';
-import { sync } from '../src/sync/engine.js';
-import { MemoryLocalStore } from '../src/sync/localStore.js';
-import type { SyncEntity } from '../src/sync/types.js';
+import { LocalFolderBackend } from '../src/sync/backends/localFolder';
+import { parsePropfindResponse, WebDavBackend } from '../src/sync/backends/webdav';
+import { sync } from '../src/sync/engine';
+import { MemoryLocalStore } from '../src/sync/localStore';
+import type { SyncEntity } from '../src/sync/types';
 
 const MEMBER_A = 'member-aaaa-0001';
 const MEMBER_B = 'member-bbbb-0002';

@@ -3,7 +3,7 @@
  * M1 起会换成 expo-sqlite 实现，但 LocalStore 接口不变。
  */
 
-import type { EntityType, LocalStore, SyncEntity } from './types.js';
+import type { EntityType, LocalStore, SyncEntity } from './types';
 
 export class MemoryLocalStore implements LocalStore {
   private readonly data = new Map<EntityType, Map<string, SyncEntity>>();

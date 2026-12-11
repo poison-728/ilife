@@ -15,10 +15,10 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { WebDavBackend } from '../src/sync/backends/webdav.js';
-import { sync } from '../src/sync/engine.js';
-import { MemoryLocalStore } from '../src/sync/localStore.js';
-import type { SyncEntity } from '../src/sync/types.js';
+import { WebDavBackend } from '../src/sync/backends/webdav';
+import { sync } from '../src/sync/engine';
+import { MemoryLocalStore } from '../src/sync/localStore';
+import type { SyncEntity } from '../src/sync/types';
 
 const URL = process.env['WEBDAV_URL'];
 const USER = process.env['WEBDAV_USER'];
