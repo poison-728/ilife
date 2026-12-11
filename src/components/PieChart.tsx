@@ -26,6 +26,10 @@ export interface PieChartProps {
  * 只处理「占比」这一件事，金额与笔数由旁边的排行榜展示——
  * 饼图塞进数字就看不清了，参考图里的排行榜也是这么分工的。
  *
+ * 图例是饼图的一部分而不是装饰：只有色块的饼图看不出哪块是哪一类，
+ * 必须把「颜色 → 类别名 → 占比」写在图旁边。标签不画在扇形上，
+ * 因为过小的切片放不下文字，放得下的也容易和相邻切片挤在一起。
+ *
  * 边界处理：
  *   - 单一分类占 100% 时 SVG 弧无法表达整圆（起点终点重合），改画两个半圆
  *   - 占比小于 1° 的切片会被合并进「其他」，避免出现看不见的碎片
@@ -48,22 +52,39 @@ export function PieChart({
     );
   }
 
+  const legend = (
+    <View style={styles.legend}>
+      {visible.map((slice) => (
+        <View key={slice.key} style={styles.legendItem}>
+          <View style={[styles.dot, { backgroundColor: slice.color }]} />
+          <Text style={styles.legendLabel} numberOfLines={1}>
+            {slice.label}
+          </Text>
+          <Text style={styles.legendPercent}>{(slice.ratio * 100).toFixed(1)}%</Text>
+        </View>
+      ))}
+    </View>
+  );
+
   // 单一分类：画整环
   if (visible.length === 1) {
     return (
-      <Svg width={size} height={size}>
-        <G>
-          <Path
-            d={describeArc(center, center, outerRadius, 0, 180)}
-            fill={visible[0]!.color}
-          />
-          <Path
-            d={describeArc(center, center, outerRadius, 180, 360)}
-            fill={visible[0]!.color}
-          />
-          {innerRadius > 0 && <Path d={circlePath(center, center, innerRadius)} fill={COLORS.background} />}
-        </G>
-      </Svg>
+      <View style={styles.wrapper}>
+        <Svg width={size} height={size}>
+          <G>
+            <Path
+              d={describeArc(center, center, outerRadius, 0, 180)}
+              fill={visible[0]!.color}
+            />
+            <Path
+              d={describeArc(center, center, outerRadius, 180, 360)}
+              fill={visible[0]!.color}
+            />
+            {innerRadius > 0 && <Path d={circlePath(center, center, innerRadius)} fill={COLORS.background} />}
+          </G>
+        </Svg>
+        {legend}
+      </View>
     );
   }
 
@@ -78,14 +99,17 @@ export function PieChart({
   });
 
   return (
-    <Svg width={size} height={size}>
-      <G>
-        {paths.map((p) => (
-          <Path key={p.key} d={p.d} fill={p.color} />
-        ))}
-        {innerRadius > 0 && <Path d={circlePath(center, center, innerRadius)} fill={COLORS.background} />}
-      </G>
-    </Svg>
+    <View style={styles.wrapper}>
+      <Svg width={size} height={size}>
+        <G>
+          {paths.map((p) => (
+            <Path key={p.key} d={p.d} fill={p.color} />
+          ))}
+          {innerRadius > 0 && <Path d={circlePath(center, center, innerRadius)} fill={COLORS.background} />}
+        </G>
+      </Svg>
+      {legend}
+    </View>
   );
 }
 
@@ -125,4 +149,24 @@ function circlePath(cx: number, cy: number, r: number): string {
 const styles = StyleSheet.create({
   empty: { alignItems: 'center', justifyContent: 'center' },
   emptyText: { fontSize: FONT_SIZE.sm, color: COLORS.textTertiary },
+
+  wrapper: { alignItems: 'center', width: '100%' },
+  legend: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    // 撑满一行再换行：否则图例会缩成一条，遇到多个分类时挤在一起
+    alignSelf: 'stretch',
+    gap: SPACING.sm,
+    marginTop: SPACING.sm,
+  },
+  legendItem: { flexDirection: 'row', alignItems: 'center' },
+  dot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginRight: SPACING.xs,
+  },
+  legendLabel: { fontSize: FONT_SIZE.sm, color: COLORS.text },
+  legendPercent: { fontSize: FONT_SIZE.sm, color: COLORS.textSecondary, marginLeft: SPACING.xs },
 });
