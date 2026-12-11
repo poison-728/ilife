@@ -6,6 +6,8 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppProvider, useApp } from './src/core/context';
+import { SyncProvider } from './src/core/sync';
+import { SyncBanner } from './src/components/SyncBanner';
 import { TabBar, type TabKey } from './src/components/TabBar';
 import { COLORS, FONT_SIZE, SPACING } from './src/constants/theme';
 import type { Transaction } from './src/domain/types';
@@ -51,6 +53,8 @@ function Root(): React.JSX.Element {
 
   return (
     <SafeAreaView style={styles.root}>
+      {/* 同步失败必须看得见：启动同步失败时用户未必会去看「我的 → 云同步」 */}
+      <SyncBanner />
       <View style={styles.body}>
         {tab === 'home' && (
           <LedgerScreen
@@ -88,8 +92,10 @@ export default function App(): React.JSX.Element {
   return (
     <SafeAreaProvider>
       <AppProvider>
-        <StatusBar style="dark" />
-        <Root />
+        <SyncProvider>
+          <StatusBar style="dark" />
+          <Root />
+        </SyncProvider>
       </AppProvider>
     </SafeAreaProvider>
   );

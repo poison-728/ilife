@@ -24,6 +24,7 @@ import {
   ENTITY_TYPES,
   type ChangeFile,
   type EntityType,
+  type EtagCache,
   type LocalStore,
   type StorageBackend,
   type SyncEntity,
@@ -31,10 +32,14 @@ import {
   type SyncReport,
 } from './types';
 
-/** 可选的 ETag 缓存：文件没变就跳过下载，用于节省流量与请求次数（坚果云每 30 分钟限 600 次请求） */
-export interface EtagCache {
-  get(path: string): Promise<string | null>;
-  set(path: string, etag: string | null): Promise<void>;
+export type { EtagCache };
+
+/**
+ * 归一化 ETag，仅用于**比较**：去掉弱标记 W/ 与首尾引号。
+ * 发送 If-Match 时必须用服务端返回的原样值，不能用归一化后的。
+ */
+export function normalizeEtag(etag: string): string {
+  return etag.trim().replace(/^W\//i, '').replace(/^"|"$/g, '');
 }
 
 export async function sync(
@@ -45,8 +50,16 @@ export async function sync(
   const entityTypes = options.entityTypes ?? ENTITY_TYPES;
   const maxRetries = options.maxRetries ?? 3;
   const now = options.now ?? Date.now();
+  const cache = options.etagCache;
 
-  const report: SyncReport = { pulled: 0, pushed: 0, conflicts: 0, failedFiles: [], aborted: false };
+  const report: SyncReport = {
+    pulled: 0,
+    pushed: 0,
+    conflicts: 0,
+    skipped: 0,
+    failedFiles: [],
+    aborted: false,
+  };
 
   // ── 阶段一：拉取并合并 ────────────────────────────────────────────
   const files = await backend.listFiles(options.dir);
@@ -57,6 +70,17 @@ export async function sync(
     const fileName = file.path.split('/').pop() ?? '';
     const parsed = parseChangeFileName(fileName);
     if (parsed === null) continue; // 不是变更文件，忽略
+
+    // ETag 未变 → 内容必然与上次下载时相同，而上次的内容已经合并进本地
+    // （合并是幂等的，再合并一次不会改变结果），因此可以安全跳过下载。
+    if (cache !== undefined && file.etag !== null) {
+      const cached = await cache.get(file.path);
+      if (cached !== null && normalizeEtag(cached) === normalizeEtag(file.etag)) {
+        etagByPath.set(file.path, file.etag);
+        report.skipped += 1;
+        continue;
+      }
+    }
 
     let raw;
     try {
@@ -76,7 +100,7 @@ export async function sync(
       // 否则下一步推送会把对端的记录挤掉。
       if (error instanceof ChangeFileParseError) {
         report.failedFiles.push(file.path);
-        continue;
+        continue; // 不写缓存：下次同步必须重试这份文件
       }
       throw error;
     }
@@ -90,6 +114,12 @@ export async function sync(
         await store.upsertMany(type, merged);
         report.pulled += changed;
       }
+    }
+
+    // 必须在合并全部落库之后才写缓存：顺序反了的话，中途崩溃会让下次同步
+    // 误以为这份文件已经合并过，从而把远端数据漏在门外。
+    if (cache !== undefined && raw.etag !== null) {
+      await cache.set(file.path, raw.etag);
     }
   }
 
@@ -143,8 +173,10 @@ export async function sync(
       });
 
       try {
-        await backend.writeFile(path, payload, ifMatch);
+        const newEtag = await backend.writeFile(path, payload, ifMatch);
         report.pushed += Array.from(yearMap.values()).reduce((sum, list) => sum + list.length, 0);
+        // 缓存写入后的 ETag：下次同步时这份文件的内容与本地一致，可以跳过下载
+        if (cache !== undefined) await cache.set(path, newEtag);
         break;
       } catch (error) {
         const isConflict =
@@ -155,6 +187,8 @@ export async function sync(
         attempt += 1;
         if (attempt > maxRetries) {
           report.aborted = true;
+          // 重试耗尽：缓存作废，下次同步必须重新下载这份文件
+          if (cache !== undefined) await cache.set(path, null);
           break;
         }
 
@@ -176,6 +210,7 @@ export async function sync(
             if (parseError instanceof ChangeFileParseError) {
               report.failedFiles.push(path);
               report.aborted = true;
+              if (cache !== undefined) await cache.set(path, null);
               break;
             }
             throw parseError;

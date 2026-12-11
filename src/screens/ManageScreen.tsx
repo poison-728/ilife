@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { useApp } from '../core/context';
+import { useSync } from '../core/sync';
 import { accountTypeEmoji, accountTypeLabel } from '../constants/presets';
 import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
 import { accountBalance, netWorth } from '../domain/balance';
@@ -9,30 +10,48 @@ import { formatCents } from '../domain/money';
 import type { Account, Ledger, Transaction } from '../domain/types';
 import { AccountManageScreen } from './AccountManageScreen';
 import { SubCategoryManageScreen } from './SubCategoryManageScreen';
+import { SyncSettingsScreen } from './SyncSettingsScreen';
 
 /**
- * 我的：成员信息 + 账户余额概览 + 账户/子分类管理入口。
+ * 我的：成员信息 + 账户余额概览 + 账户/子分类管理入口 + 云同步入口。
  *
- * M1 阶段云同步、家庭账本、资产页、目标页都还没做，
- * 这里只放已经可用的信息，不做占位按钮——点了没反应比不显示更糟。
+ * 这里只放已经可用的功能，不做占位按钮——点了没反应比不显示更糟。
  */
 export function ManageScreen(): React.JSX.Element {
-  const { repos, ledgerUuid, member, refreshTick } = useApp();
+  const { repos, ledgerUuid, member, refreshTick, setLedgerUuid } = useApp();
+  const { credentialsLoaded, credentials, status } = useSync();
   const [managingSubs, setManagingSubs] = useState(false);
   const [managingAccounts, setManagingAccounts] = useState(false);
+  const [managingSync, setManagingSync] = useState(false);
+  const [pickingLedger, setPickingLedger] = useState(false);
 
   const [ledger, setLedger] = useState<Ledger | null>(null);
+  const [ledgers, setLedgers] = useState<Ledger[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
 
   useEffect(() => {
     if (repos === null || ledgerUuid === null) return;
     setLedger(repos.getLedger(ledgerUuid));
+    // 同步会把对方的账本带进本地库，这里要能看到全部账本才能切换
+    setLedgers(repos.listLedgers());
     setAccounts(repos.listAccounts(ledgerUuid));
     setTransactions(repos.listTransactions(ledgerUuid));
   }, [repos, ledgerUuid, refreshTick]);
 
   const worth = netWorth(accounts, transactions);
+
+  const syncSummary = !credentialsLoaded
+    ? '读取中…'
+    : credentials === null
+      ? '未配置，点这里填坚果云账号'
+      : status === 'syncing'
+        ? '正在同步…'
+        : status === 'error'
+          ? '上次同步失败，点进去看原因'
+          : status === 'success'
+            ? '上次同步成功'
+            : '已配置';
 
   if (managingSubs) {
     return <SubCategoryManageScreen onClose={() => setManagingSubs(false)} />;
@@ -40,6 +59,10 @@ export function ManageScreen(): React.JSX.Element {
 
   if (managingAccounts) {
     return <AccountManageScreen onClose={() => setManagingAccounts(false)} />;
+  }
+
+  if (managingSync) {
+    return <SyncSettingsScreen onClose={() => setManagingSync(false)} />;
   }
 
   return (
@@ -59,8 +82,37 @@ export function ManageScreen(): React.JSX.Element {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>当前账本</Text>
         <View style={styles.card}>
-          <Text style={styles.ledgerName}>{ledger?.name ?? '-'}</Text>
-          <Text style={styles.ledgerSub}>个人账本 · 单币种 CNY</Text>
+          <Pressable
+            onPress={() => setPickingLedger((v) => !v)}
+            disabled={ledgers.length <= 1}
+            accessibilityRole="button"
+            accessibilityLabel="切换账本"
+          >
+            <Text style={styles.ledgerName}>{ledger?.name ?? '-'}</Text>
+            <Text style={styles.ledgerSub}>
+              {ledger?.type === 'family' ? '家庭账本' : '个人账本'} · 单币种 CNY
+              {ledgers.length > 1 ? (pickingLedger ? ' · 收起' : ' · 点这里切换账本') : ''}
+            </Text>
+          </Pressable>
+
+          {pickingLedger &&
+            ledgers.map((l) => (
+              <Pressable
+                key={l.uuid}
+                style={[styles.ledgerOption, l.uuid === ledgerUuid && styles.ledgerOptionActive]}
+                onPress={() => {
+                  setLedgerUuid(l.uuid);
+                  setPickingLedger(false);
+                }}
+                accessibilityRole="button"
+              >
+                <Text style={styles.ledgerOptionName}>{l.name}</Text>
+                <Text style={styles.ledgerOptionOwner}>
+                  {l.ownerMemberId === member?.id ? '本机' : '对方（同步而来）'}
+                  {l.uuid === ledgerUuid ? ' · 当前' : ''}
+                </Text>
+              </Pressable>
+            ))}
         </View>
       </View>
 
@@ -113,6 +165,17 @@ export function ManageScreen(): React.JSX.Element {
         <Text style={styles.sectionTitle}>设置</Text>
         <Pressable
           style={styles.entry}
+          onPress={() => setManagingSync(true)}
+          accessibilityRole="button"
+        >
+          <View style={styles.entryBody}>
+            <Text style={styles.entryText}>云同步</Text>
+            <Text style={styles.entrySub}>{syncSummary}</Text>
+          </View>
+          <Text style={styles.entryArrow}>›</Text>
+        </Pressable>
+        <Pressable
+          style={[styles.entry, styles.entrySpacing]}
           onPress={() => setManagingAccounts(true)}
           accessibilityRole="button"
         >
@@ -130,7 +193,7 @@ export function ManageScreen(): React.JSX.Element {
       </View>
 
       <Text style={styles.footer}>
-        本地优先 · 数据存在这台手机上{'\n'}云盘同步与家庭账本将在后续版本开放
+        本地优先 · 数据存在这台手机上{'\n'}配置云同步后会在打开 App 时自动同步一次
       </Text>
     </ScrollView>
   );
@@ -168,6 +231,16 @@ const styles = StyleSheet.create({
 
   ledgerName: { fontSize: FONT_SIZE.lg, color: COLORS.text },
   ledgerSub: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: 2 },
+  ledgerOption: {
+    marginTop: SPACING.sm,
+    paddingVertical: SPACING.sm,
+    paddingHorizontal: SPACING.sm,
+    borderRadius: RADIUS.sm,
+    backgroundColor: COLORS.bgAlt,
+  },
+  ledgerOptionActive: { backgroundColor: COLORS.surfaceAlt, borderWidth: 1, borderColor: COLORS.accent },
+  ledgerOptionName: { fontSize: FONT_SIZE.md, color: COLORS.text },
+  ledgerOptionOwner: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: 2 },
 
   accountRow: {
     flexDirection: 'row',
@@ -196,7 +269,9 @@ const styles = StyleSheet.create({
     minHeight: MIN_TOUCH_SIZE + 4,
   },
   entrySpacing: { marginTop: SPACING.xs },
+  entryBody: { flex: 1 },
   entryText: { fontSize: FONT_SIZE.md, color: COLORS.text },
+  entrySub: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: 2 },
   entryArrow: { fontSize: FONT_SIZE.xl, color: COLORS.textTertiary },
 
   footer: {

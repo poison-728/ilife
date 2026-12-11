@@ -15,6 +15,8 @@ import { buildAccountSeeds, buildCategorySeeds } from '../domain/seed';
 import { ExpoSqliteDriver } from '../db/expoDriver';
 import { Repositories } from '../db/repositories';
 import { migrate } from '../db/schema';
+import { SyncMeta } from '../db/syncState';
+import type { SqliteDriver } from '../db/driver';
 import type { Member } from '../domain/types';
 
 const DATABASE_NAME = 'ilife-ledger.db';
@@ -28,6 +30,8 @@ export interface AppState {
   /** 每次写操作后 +1，页面据此重新读取数据 */
   refreshTick: number;
   repos: Repositories | null;
+  /** 数据库驱动：同步层（syncStore / ETag 缓存）直接用它读写，不经过业务查询 */
+  driver: SqliteDriver | null;
   /** 首次启动：创建成员并播种默认数据 */
   createMember: (nickname: string) => void;
   setLedgerUuid: (uuid: string) => void;
@@ -44,19 +48,25 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const [ledgerUuid, setLedgerUuidState] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [repos, setRepos] = useState<Repositories | null>(null);
+  const [driver, setDriver] = useState<SqliteDriver | null>(null);
 
   useEffect(() => {
     try {
-      const driver = new ExpoSqliteDriver(DATABASE_NAME);
-      migrate(driver);
-      const repositories = new Repositories(driver);
+      const driverInstance = new ExpoSqliteDriver(DATABASE_NAME);
+      migrate(driverInstance);
+      const repositories = new Repositories(driverInstance);
+      setDriver(driverInstance);
       setRepos(repositories);
 
       const me = repositories.getMe();
       setMember(me);
 
       const ledgers = repositories.listLedgers();
-      setLedgerUuidState(ledgers[0]?.uuid ?? null);
+      // 记住上次选的账本：两台手机的账本可能同名，靠列表顺序决定默认账本并不可靠
+      const saved = new SyncMeta(driverInstance).getCurrentLedgerUuid();
+      const initial =
+        saved !== null && ledgers.some((l) => l.uuid === saved) ? saved : (ledgers[0]?.uuid ?? null);
+      setLedgerUuidState(initial);
       setReady(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -101,9 +111,13 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     [repos, notifyChanged],
   );
 
-  const setLedgerUuid = useCallback((uuid: string) => {
-    setLedgerUuidState(uuid);
-  }, []);
+  const setLedgerUuid = useCallback(
+    (uuid: string) => {
+      setLedgerUuidState(uuid);
+      if (driver !== null) new SyncMeta(driver).setCurrentLedgerUuid(uuid);
+    },
+    [driver],
+  );
 
   const value = useMemo<AppState>(
     () => ({
@@ -113,11 +127,12 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       ledgerUuid,
       refreshTick,
       repos,
+      driver,
       createMember,
       setLedgerUuid,
       notifyChanged,
     }),
-    [ready, error, member, ledgerUuid, refreshTick, repos, createMember, setLedgerUuid, notifyChanged],
+    [ready, error, member, ledgerUuid, refreshTick, repos, driver, createMember, setLedgerUuid, notifyChanged],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

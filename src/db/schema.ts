@@ -15,7 +15,7 @@ import type { SqliteDriver } from './driver';
 import { backfillSubCategories, migrateDefaultAccounts } from './backfill';
 
 /** 当前 schema 版本。新增迁移时 +1。 */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 interface Migration {
   version: number;
@@ -152,6 +152,25 @@ const MIGRATIONS: Migration[] = [
       // 也不会复活用户删除过的（按墓碑判断）。
       backfillSubCategories(db, now);
     },
+  },
+  {
+    version: 5,
+    name: '同步的 ETag 缓存与本地同步状态',
+    sql: `
+      -- 记录「这份远端文件上次下载并合并完成时的 ETag」。
+      -- 刻意放在库里而不是别处：本地数据被清空/恢复时缓存必须一并失效，
+      -- 否则会把「还没合并过」误判成「已合并过」，把远端数据漏在门外。
+      CREATE TABLE IF NOT EXISTS sync_etag_cache (
+        path TEXT PRIMARY KEY,
+        etag TEXT NOT NULL
+      );
+
+      -- 同步的本地状态（上次成功同步时间等），同样随库同生共死
+      CREATE TABLE IF NOT EXISTS sync_meta (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+    `,
   },
 ];
 

@@ -1,0 +1,89 @@
+/**
+ * 同步的本地状态：ETag 缓存 + 上次同步时间 + 当前账本。
+ *
+ * 两张表都由迁移 v5 建立，刻意存在 SQLite 里：
+ *   - ETag 缓存必须与本地数据同生共死。本地库被清空或从备份恢复后，
+ *     缓存若还留着，就会把「还没合并过」误判成「已合并过」，
+ *     远端数据会被漏在门外——这是会丢数据的方向，不能接受。
+ *   - 上次同步时间同理：它描述的是「这份本地数据」的同步状态。
+ */
+
+import type { SqliteDriver } from './driver';
+import type { EtagCache } from '../sync/types';
+
+const LAST_SYNCED_AT = 'last_synced_at';
+const CURRENT_LEDGER = 'current_ledger_uuid';
+
+export class SqliteEtagCache implements EtagCache {
+  constructor(private readonly db: SqliteDriver) {}
+
+  async get(path: string): Promise<string | null> {
+    const row = this.db.get<{ etag: string }>(
+      `SELECT etag FROM sync_etag_cache WHERE path = ?`,
+      [path],
+    );
+    return row === null ? null : row.etag;
+  }
+
+  async set(path: string, etag: string | null): Promise<void> {
+    if (etag === null) {
+      // null = 作废这份缓存，强制下次重新下载
+      this.db.run(`DELETE FROM sync_etag_cache WHERE path = ?`, [path]);
+      return;
+    }
+    this.db.run(
+      `INSERT INTO sync_etag_cache (path, etag) VALUES (?, ?)
+       ON CONFLICT(path) DO UPDATE SET etag = excluded.etag`,
+      [path, etag],
+    );
+  }
+
+  /** 换了云盘账号或地址时必须清空：旧远端的 ETag 与新远端毫无关系 */
+  clear(): void {
+    this.db.run(`DELETE FROM sync_etag_cache`);
+  }
+}
+
+export class SyncMeta {
+  constructor(private readonly db: SqliteDriver) {}
+
+  getLastSyncedAt(): number | null {
+    const row = this.db.get<{ value: string }>(
+      `SELECT value FROM sync_meta WHERE key = ?`,
+      [LAST_SYNCED_AT],
+    );
+    if (row === null) return null;
+    const value = Number(row.value);
+    return Number.isFinite(value) ? value : null;
+  }
+
+  setLastSyncedAt(now: number): void {
+    this.db.run(
+      `INSERT INTO sync_meta (key, value) VALUES (?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      [LAST_SYNCED_AT, String(now)],
+    );
+  }
+
+  /**
+   * 当前账本的选择。
+   *
+   * 放在这张表里是因为它是「本机状态」：换了账本后重启 App 仍停在同一个账本，
+   * 否则每次重启都会跳回列表第一个——而两台手机的账本可能同名，顺序并不稳定。
+   */
+  getCurrentLedgerUuid(): string | null {
+    const row = this.db.get<{ value: string }>(
+      `SELECT value FROM sync_meta WHERE key = ?`,
+      [CURRENT_LEDGER],
+    );
+    return row === null ? null : row.value;
+  }
+
+  setCurrentLedgerUuid(uuid: string): void {
+    this.db.run(
+      `INSERT INTO sync_meta (key, value) VALUES (?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      [CURRENT_LEDGER, uuid],
+    );
+  }
+}

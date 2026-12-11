@@ -85,6 +85,18 @@ export interface LocalStore {
   upsertMany(type: EntityType, entities: SyncEntity[]): Promise<void>;
 }
 
+/**
+ * 可选的 ETag 缓存：远端文件自上次下载后没变就跳过下载。
+ * 用于节省流量与请求次数（坚果云每 30 分钟限 600 次请求）。
+ *
+ * 实现方必须保证：缓存的生命周期与本地数据一致——
+ * 本地库被清空或恢复时缓存也要一并失效，否则会误判「已合并过」而漏下远端数据。
+ */
+export interface EtagCache {
+  get(path: string): Promise<string | null>;
+  set(path: string, etag: string | null): Promise<void>;
+}
+
 export interface SyncOptions {
   /** 本机成员 ID */
   memberId: string;
@@ -96,6 +108,8 @@ export interface SyncOptions {
   maxRetries?: number;
   /** 当前时间（毫秒），便于测试注入 */
   now?: number;
+  /** ETag 缓存，不传则每次都下载全部文件 */
+  etagCache?: EtagCache;
 }
 
 export interface SyncReport {
@@ -105,6 +119,8 @@ export interface SyncReport {
   pushed: number;
   /** 发生条件写冲突并重试的次数 */
   conflicts: number;
+  /** 因 ETag 未变而跳过下载的文件数 */
+  skipped: number;
   /** 读取失败或解析失败的文件 */
   failedFiles: string[];
   /** 是否因为重试耗尽而中止 */

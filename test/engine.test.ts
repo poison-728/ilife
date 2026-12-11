@@ -6,9 +6,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { LocalFolderBackend } from '../src/sync/backends/localFolder';
 import { parsePropfindResponse, WebDavBackend } from '../src/sync/backends/webdav';
-import { sync } from '../src/sync/engine';
+import { normalizeEtag, sync } from '../src/sync/engine';
 import { MemoryLocalStore } from '../src/sync/localStore';
-import type { SyncEntity } from '../src/sync/types';
+import { PreconditionFailedError } from '../src/sync/types';
+import type { EtagCache, StorageBackend, SyncEntity } from '../src/sync/types';
 
 const MEMBER_A = 'member-aaaa-0001';
 const MEMBER_B = 'member-bbbb-0002';
@@ -46,7 +47,7 @@ function ent(uuid: string, updatedAt: number, fields: Record<string, unknown> = 
 }
 
 /** 一台「设备」= 一份本地存储 + 共享的云盘后端 */
-function device(memberId: string, backend: LocalFolderBackend) {
+function device(memberId: string, backend: StorageBackend) {
   const store = new MemoryLocalStore();
   return {
     memberId,
@@ -440,6 +441,179 @@ describe('存储适配层可替换性', () => {
   it('路径越界被拒绝（防止 .. 逃出根目录）', async () => {
     const backend = new LocalFolderBackend(root);
     await expect(backend.readFile('../outside.json')).rejects.toThrow(/越界/);
+  });
+});
+
+/** 统计读写了哪些文件的包装后端：用来证明「没变就真的没下载」 */
+class CountingBackend implements StorageBackend {
+  readonly reads: string[] = [];
+  readonly writes: string[] = [];
+
+  constructor(private readonly inner: StorageBackend) {}
+
+  listFiles(dir: string): Promise<Awaited<ReturnType<StorageBackend['listFiles']>>> {
+    return this.inner.listFiles(dir);
+  }
+
+  async readFile(path: string): Promise<Awaited<ReturnType<StorageBackend['readFile']>>> {
+    this.reads.push(path);
+    return this.inner.readFile(path);
+  }
+
+  async writeFile(
+    path: string,
+    data: string,
+    ifMatch?: string | null,
+  ): Promise<string> {
+    this.writes.push(path);
+    return this.inner.writeFile(path, data, ifMatch);
+  }
+}
+
+/** 永远条件写失败的后端：用来逼出「重试耗尽」这条分支 */
+class AlwaysConflictBackend implements StorageBackend {
+  constructor(private readonly inner: StorageBackend) {}
+
+  listFiles(dir: string): Promise<Awaited<ReturnType<StorageBackend['listFiles']>>> {
+    return this.inner.listFiles(dir);
+  }
+
+  readFile(path: string): Promise<Awaited<ReturnType<StorageBackend['readFile']>>> {
+    return this.inner.readFile(path);
+  }
+
+  async writeFile(path: string): Promise<string> {
+    throw new PreconditionFailedError(path);
+  }
+}
+
+class MemoryEtagCache implements EtagCache {
+  readonly map = new Map<string, string>();
+
+  async get(path: string): Promise<string | null> {
+    return this.map.get(path) ?? null;
+  }
+
+  async set(path: string, etag: string | null): Promise<void> {
+    if (etag === null) {
+      this.map.delete(path);
+    } else {
+      this.map.set(path, etag);
+    }
+  }
+}
+
+describe('ETag 缓存：文件没变就不下载', () => {
+  it('归一化只用于比较：引号与弱标记不影响判定', () => {
+    expect(normalizeEtag('"abc"')).toBe('abc');
+    expect(normalizeEtag('W/"abc"')).toBe('abc');
+    expect(normalizeEtag(' abc ')).toBe('abc');
+  });
+
+  it('对端文件与自己的文件都没变时，第二次同步一个字节都不下载', async () => {
+    const backend = new CountingBackend(new LocalFolderBackend(root));
+    const cacheA = new MemoryEtagCache();
+    const cacheB = new MemoryEtagCache();
+    const a = device(MEMBER_A, backend);
+    const b = device(MEMBER_B, backend);
+
+    a.store.put('transactions', tx('a-1', 1000));
+    b.store.put('transactions', tx('b-1', 2000));
+
+    await sync(backend, a.store, { memberId: MEMBER_A, dir: DIR, now: at(3000), etagCache: cacheA });
+    await sync(backend, b.store, { memberId: MEMBER_B, dir: DIR, now: at(4000), etagCache: cacheB });
+
+    const readsAfterFirst = backend.reads.length;
+    expect(readsAfterFirst).toBeGreaterThan(0); // 第一次必须真下载
+
+    backend.reads.length = 0;
+    const report = await sync(backend, b.store, {
+      memberId: MEMBER_B,
+      dir: DIR,
+      now: at(5000),
+      etagCache: cacheB,
+    });
+
+    expect(backend.reads).toEqual([]);
+    expect(report.skipped).toBe(2); // 对方的文件 + 自己的文件
+    // 缓存命中不影响推送：自己的文件照样条件写成功，没有冲突
+    expect(report.pushed).toBe(2); // 自己的 b-1 + 合并进来的 a-1
+    expect(report.conflicts).toBe(0);
+  });
+
+  it('对端文件变了就重新下载并合并', async () => {
+    const backend = new CountingBackend(new LocalFolderBackend(root));
+    const cacheA = new MemoryEtagCache();
+    const cacheB = new MemoryEtagCache();
+    const a = device(MEMBER_A, backend);
+    const b = device(MEMBER_B, backend);
+
+    a.store.put('transactions', tx('a-1', 1000));
+    await sync(backend, a.store, { memberId: MEMBER_A, dir: DIR, now: at(3000), etagCache: cacheA });
+    await sync(backend, b.store, { memberId: MEMBER_B, dir: DIR, now: at(4000), etagCache: cacheB });
+
+    // A 又记了一笔并推送
+    a.store.put('transactions', tx('a-2', 5000));
+    await sync(backend, a.store, { memberId: MEMBER_A, dir: DIR, now: at(6000), etagCache: cacheA });
+
+    backend.reads.length = 0;
+    const report = await sync(backend, b.store, {
+      memberId: MEMBER_B,
+      dir: DIR,
+      now: at(7000),
+      etagCache: cacheB,
+    });
+
+    expect(backend.reads).toContain(`${DIR}/${MEMBER_A}-2026.json`);
+    expect(report.pulled).toBe(1);
+    expect(await b.store.readAll('transactions')).toHaveLength(2);
+  });
+
+  it('解析失败的文件不写缓存，下次同步仍会重试', async () => {
+    const backend = new CountingBackend(new LocalFolderBackend(root));
+    const cache = new MemoryEtagCache();
+    const b = device(MEMBER_B, backend);
+
+    await mkdir(join(root, DIR), { recursive: true });
+    await writeFile(join(root, DIR, `${MEMBER_A}-2026.json`), '{ 坏掉的 JSON', 'utf8');
+
+    const first = await sync(backend, b.store, {
+      memberId: MEMBER_B,
+      dir: DIR,
+      now: at(1000),
+      etagCache: cache,
+    });
+    expect(first.failedFiles).toHaveLength(1);
+
+    backend.reads.length = 0;
+    const second = await sync(backend, b.store, {
+      memberId: MEMBER_B,
+      dir: DIR,
+      now: at(2000),
+      etagCache: cache,
+    });
+
+    expect(backend.reads).toContain(`${DIR}/${MEMBER_A}-2026.json`);
+    expect(second.failedFiles).toHaveLength(1);
+  });
+
+  it('重试耗尽后缓存作废，下次同步必须重新下载', async () => {
+    const folder = new LocalFolderBackend(root);
+    const backend = new AlwaysConflictBackend(folder);
+    const cache = new MemoryEtagCache();
+    const a = device(MEMBER_A, backend);
+
+    a.store.put('transactions', tx('a-1', 1000));
+    const report = await sync(backend, a.store, {
+      memberId: MEMBER_A,
+      dir: DIR,
+      now: at(3000),
+      etagCache: cache,
+      maxRetries: 0,
+    });
+
+    expect(report.aborted).toBe(true);
+    expect(cache.map.size).toBe(0); // 没有任何路径留在缓存里
   });
 });
 

@@ -6,6 +6,7 @@ import type { SqliteDriver, SqlParam } from '../src/db/driver';
 import { Repositories } from '../src/db/repositories';
 import { migrate, SCHEMA_VERSION } from '../src/db/schema';
 import { SqliteSyncStore } from '../src/db/syncStore';
+import { SqliteEtagCache, SyncMeta } from '../src/db/syncState';
 import { genUuid } from '../src/constants/uuid';
 import type { Account, Category, Transaction } from '../src/domain/types';
 import type { SyncEntity } from '../src/sync/types';
@@ -446,6 +447,54 @@ describe('repositories：成员', () => {
 
   it('未初始化时返回 null', () => {
     expect(repo.getMe()).toBeNull();
+  });
+});
+
+describe('syncState：ETag 缓存与同步状态', () => {
+  it('ETag 缓存可读写、可作废、可整体清空', async () => {
+    const cache = new SqliteEtagCache(db);
+    const path = 'ilife-ledger/personal/member-a-2026.json';
+
+    expect(await cache.get(path)).toBeNull();
+
+    await cache.set(path, '"v1"');
+    expect(await cache.get(path)).toBe('"v1"');
+
+    await cache.set(path, '"v2"');
+    expect(await cache.get(path)).toBe('"v2"');
+
+    // null = 作废这份缓存
+    await cache.set(path, null);
+    expect(await cache.get(path)).toBeNull();
+
+    await cache.set('a', '"x"');
+    await cache.set('b', '"y"');
+    cache.clear();
+    expect(await cache.get('a')).toBeNull();
+    expect(await cache.get('b')).toBeNull();
+  });
+
+  it('上次同步时间可存取，未同步过时为 null', () => {
+    const meta = new SyncMeta(db);
+    expect(meta.getLastSyncedAt()).toBeNull();
+
+    meta.setLastSyncedAt(NOW);
+    expect(meta.getLastSyncedAt()).toBe(NOW);
+
+    meta.setLastSyncedAt(NOW + 1000);
+    expect(meta.getLastSyncedAt()).toBe(NOW + 1000);
+  });
+
+  it('当前账本的选择可存取，互不干扰其他键', () => {
+    const meta = new SyncMeta(db);
+    expect(meta.getCurrentLedgerUuid()).toBeNull();
+
+    meta.setCurrentLedgerUuid('ledger-main');
+    expect(meta.getCurrentLedgerUuid()).toBe('ledger-main');
+    expect(meta.getLastSyncedAt()).toBeNull(); // 不会串到别的键
+
+    meta.setCurrentLedgerUuid('ledger-2');
+    expect(meta.getCurrentLedgerUuid()).toBe('ledger-2');
   });
 });
 
