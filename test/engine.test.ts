@@ -680,6 +680,59 @@ describe('WebDAV 响应解析', () => {
     expect(headers['Depth']).toBe('1');
   });
 
+  it('目录不存在时（404 与坚果云实测的 409）列目录返回空列表，不抛错', async () => {
+    for (const status of [404, 409]) {
+      const fakeFetch: typeof fetch = async () => new Response('', { status });
+      const backend = new WebDavBackend({
+        baseUrl: 'https://dav.example.com/dav',
+        username: 'u',
+        password: 'p',
+        fetchImpl: fakeFetch,
+      });
+      await expect(backend.listFiles('ilife-ledger/personal')).resolves.toEqual([]);
+    }
+  });
+
+  it('首次同步：目录不存在时自动逐级补建目录后写入成功', async () => {
+    const calls: { method: string; url: string }[] = [];
+    const fakeFetch: typeof fetch = async (url, init) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      calls.push({ method, url: String(url) });
+      if (method === 'PROPFIND') return new Response('', { status: 409 });
+      if (method === 'MKCOL') return new Response('', { status: 201 });
+      if (method === 'PUT') {
+        // 第一次 PUT 父目录还没建好 → 409；补建后重试成功
+        const putCount = calls.filter((c) => c.method === 'PUT').length;
+        return putCount === 1 ? new Response('', { status: 409 }) : new Response('', { status: 201 });
+      }
+      // 写入后回读 ETag（坚果云的 PUT 响应不带 ETag）
+      return new Response('{"ok":true}', { status: 200, headers: { ETag: '"e1"' } });
+    };
+
+    const backend = new WebDavBackend({
+      baseUrl: 'https://dav.example.com/dav',
+      username: 'u',
+      password: 'p',
+      fetchImpl: fakeFetch,
+    });
+    const store = new MemoryLocalStore();
+    store.put('transactions', tx('a-1', 1000));
+
+    const report = await sync(backend, store, {
+      memberId: MEMBER_A,
+      dir: 'ilife-ledger/personal',
+      now: at(3000),
+    });
+
+    expect(report.failedFiles).toEqual([]);
+    expect(report.aborted).toBe(false);
+    expect(report.pushed).toBe(1);
+    expect(calls.filter((c) => c.method === 'MKCOL').map((c) => c.url)).toEqual([
+      'https://dav.example.com/dav/ilife-ledger',
+      'https://dav.example.com/dav/ilife-ledger/personal',
+    ]);
+  });
+
   it('认证失败抛出可读的错误提示', async () => {
     const fakeFetch: typeof fetch = async () => new Response('', { status: 401 });
     const backend = new WebDavBackend({

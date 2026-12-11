@@ -144,7 +144,10 @@ export class WebDavBackend implements StorageBackend {
       body: PROPFIND_BODY,
     });
 
-    if (response.status === 404) return []; // 目录还不存在
+    // 目录还不存在：404 是常规回答；**409 是坚果云的实测行为**（2026-12-11 真机）——
+    // 首次配置时 ilife-ledger 与 ilife-ledger/personal 都还没建，PROPFIND 拿到的是 409。
+    // 不把这两种状态都当成「空目录」，首次同步会直接报错中断。
+    if (response.status === 404 || response.status === 409) return [];
     if (response.status !== 207 && response.status !== 200) {
       throw new Error(`列目录失败: HTTP ${response.status}`);
     }
