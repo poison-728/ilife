@@ -159,6 +159,20 @@ export function addDays(dateString: string, delta: number): string {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 
+/**
+ * 该日期所在周的**周一**（本地日历日）。
+ *
+ * 国内习惯以周一为一周起点，所以周日算上一周的最后一天（往前退 6 天），
+ * 而不是下一周的第一天。
+ */
+export function startOfWeek(dateString: string): string {
+  const parsed = parseDateString(dateString);
+  if (parsed === null) return dateString;
+  const weekday = new Date(parsed.year, parsed.month - 1, parsed.day).getDay(); // 0=周日
+  const offset = weekday === 0 ? -6 : 1 - weekday;
+  return addDays(dateString, offset);
+}
+
 /** 是否晚于今天（本地时区）。记账不允许选未来日期 */
 export function isFutureDate(dateString: string, now: Date = new Date()): boolean {
   return dateString > todayString(now);

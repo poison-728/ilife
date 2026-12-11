@@ -16,7 +16,7 @@
 | **M2 云盘同步接入界面** | 🟡 代码完成；**最关键的「两人各记一笔互不覆盖」已真机验证通过**，并发写仍待两台设备（见下方「M2 现状」） |
 | M3 家庭账本 / M4 资产与目标 / M5 导出备份 | 待办 |
 
-**代码量**：源码 43 文件 / 7447 行，测试 9 文件 / 231 个测试全绿。
+**代码量**：源码 44 文件 / 8115 行，测试 9 文件 / 258 个测试全绿。
 
 ### M2 现状（接手必读）
 
@@ -69,7 +69,7 @@ cd ilife
 npm install
 
 npm run typecheck    # 应零错误
-npm test             # 应 231 个测试全绿
+npm test             # 应 258 个测试全绿
 
 npx expo start       # 手机用 Expo Go 扫终端里的二维码
 ```
@@ -79,7 +79,7 @@ npx expo start       # 手机用 Expo Go 扫终端里的二维码
 ### 常用命令
 
 ```bash
-npm test                               # 全量测试（231 个）
+npm test                               # 全量测试（258 个）
 npx vitest run test/domain.test.ts     # 只跑一个文件
 npx vitest                             # 监听模式
 
@@ -108,7 +108,7 @@ src/
 ├── sync/         ★ 同步层：LWW 合并、引擎（含 ETag 缓存）、WebDAV 后端、
 │                 credentials（凭证存取，expo-secure-store）、errors（错误 → 可读中文）
 ├── core/         App 状态（DB 初始化、成员、账本、刷新计数器）+ sync.tsx（同步状态与调度）
-├── components/   NumberPad（自绘数字键盘）、DatePicker（自绘日历）、PieChart、TabBar、SyncBanner
+├── components/   NumberPad（自绘数字键盘）、DatePicker（自绘日历）、PieChart、TrendChart（自绘折线图）、TabBar、SyncBanner
 └── screens/      9 个页面（记账/明细/统计/发现/我的 + 3 个管理页 + 云同步 + 首次启动）
 test/             9 个测试文件
 docs/             M0 验证记录

@@ -1,20 +1,24 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { useApp } from '../core/context';
 import { PieChart } from '../components/PieChart';
+import { TrendChart, type TrendDetail } from '../components/TrendChart';
 import { COLORS, FONT_SIZE, RADIUS, SPACING } from '../constants/theme';
 import { bySubCategoryInPeriod, subCategoriesOf } from '../domain/categories';
+import { startOfWeek, todayString } from '../domain/date';
 import { formatCents } from '../domain/money';
 import {
   buildPieSlices,
   byCategoryInPeriod,
   convertPeriod,
+  kindSummaryInPeriod,
   periodLabel,
   shiftPeriod,
-  summaryInPeriod,
+  topTransactionsInPeriod,
+  trendInPeriod,
+  type LinePoint,
   type Period,
-  type PeriodKind,
 } from '../domain/stats';
 import type { Category, Transaction } from '../domain/types';
 
@@ -23,25 +27,33 @@ const KIND_OPTIONS: { key: 'expense' | 'income'; label: string }[] = [
   { key: 'income', label: '收入' },
 ];
 
-const PERIOD_OPTIONS: { key: PeriodKind; label: string }[] = [
-  { key: 'day', label: '日' },
+/** 图表页只提供周 / 月 / 年三档：日粒度只有一个点，折线没有意义 */
+type ChartPeriodKind = 'week' | 'month' | 'year';
+
+const PERIOD_OPTIONS: { key: ChartPeriodKind; label: string }[] = [
+  { key: 'week', label: '周' },
   { key: 'month', label: '月' },
   { key: 'year', label: '年' },
 ];
 
-function currentPeriod(kind: PeriodKind): Period {
-  const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  if (kind === 'year') return { kind, value: String(now.getFullYear()) };
-  if (kind === 'month') return { kind, value: `${now.getFullYear()}-${pad(now.getMonth() + 1)}` };
-  return { kind, value: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}` };
+const CHART_OPTIONS: { key: 'pie' | 'trend'; label: string }[] = [
+  { key: 'pie', label: '饼图' },
+  { key: 'trend', label: '折线图' },
+];
+
+function currentPeriod(kind: ChartPeriodKind): Period {
+  const today = todayString(new Date());
+  if (kind === 'year') return { kind, value: today.slice(0, 4) };
+  if (kind === 'month') return { kind, value: today.slice(0, 7) };
+  return { kind, value: startOfWeek(today) };
 }
 
 /**
  * 图表：数据分析。
  *
- * 支持日 / 月 / 年三种粒度，可逐期回看；分类构成同时给饼图与排行榜——
- * 饼图看比例关系，排行榜看具体金额，两者互补（只给饼图看不出具体花了多少）。
+ * 支持周 / 月 / 年三种粒度，可逐期回看；分类构成给饼图 + 排行榜，
+ * 收支趋势给折线图，两者用一个开关切换——
+ * 饼图看比例关系，折线看时间走势，排行榜看具体金额，三者互补。
  */
 export function StatsScreen(): React.JSX.Element {
   const { repos, ledgerUuid, refreshTick } = useApp();
@@ -52,6 +64,8 @@ export function StatsScreen(): React.JSX.Element {
   const [categories, setCategories] = useState<Category[]>([]);
   /** 当前下钻查看的主分类；null 表示未展开 */
   const [drillUuid, setDrillUuid] = useState<string | null>(null);
+  /** 饼图 / 折线图切换 */
+  const [chartMode, setChartMode] = useState<'pie' | 'trend'>('pie');
 
   useEffect(() => {
     if (repos === null || ledgerUuid === null) return;
@@ -64,7 +78,12 @@ export function StatsScreen(): React.JSX.Element {
     setDrillUuid(null);
   }, [period, kind]);
 
-  const summary = useMemo(() => summaryInPeriod(transactions, period), [transactions, period]);
+  // 顶部三格（总额 / 笔数 / 平均值）必须跟着「支出 / 收入」切换：
+  // 用按类型汇总的口径，不能用收支合计的 summaryInPeriod
+  const summary = useMemo(
+    () => kindSummaryInPeriod(transactions, kind, period),
+    [transactions, kind, period],
+  );
   const stats = useMemo(
     () => byCategoryInPeriod(transactions, kind, period),
     [transactions, kind, period],
@@ -79,6 +98,36 @@ export function StatsScreen(): React.JSX.Element {
         return { label: c?.name ?? '未分类', color: c?.color ?? COLORS.transfer };
       }),
     [stats, categoryMap],
+  );
+
+  // 折线图的点跟着「支出 / 收入」与周期走：周 7 个点、月每天一个点、年 12 个月
+  const trend = useMemo(
+    () => trendInPeriod(transactions, kind, period),
+    [transactions, kind, period],
+  );
+
+  // 点选弹窗的内容：周/月视图的点是一天，年视图的点是一个月
+  const resolveDetail = useCallback(
+    (point: LinePoint): TrendDetail => {
+      const bucket: Period =
+        point.key.length === 7 ? { kind: 'month', value: point.key } : { kind: 'day', value: point.key };
+      const top = topTransactionsInPeriod(transactions, kind, bucket, 3);
+      return {
+        title: point.title,
+        total: point.amount,
+        items: top.map((tx) => {
+          const category = tx.categoryUuid === null ? null : categoryMap.get(tx.categoryUuid);
+          return {
+            key: tx.uuid,
+            icon: category?.icon ?? '📌',
+            name: category?.name ?? '未分类',
+            note: tx.note,
+            amount: tx.amount,
+          };
+        }),
+      };
+    },
+    [transactions, kind, categoryMap],
   );
 
   const drillStats = useMemo(
@@ -157,9 +206,7 @@ export function StatsScreen(): React.JSX.Element {
       <View style={styles.summaryCard}>
         <View style={styles.summaryItem}>
           <Text style={styles.summaryLabel}>总{kind === 'expense' ? '支出' : '收入'}</Text>
-          <Text style={[styles.summaryValue, { color: accent }]}>
-            {formatCents(kind === 'expense' ? summary.expense : summary.income)}
-          </Text>
+          <Text style={[styles.summaryValue, { color: accent }]}>{formatCents(summary.amount)}</Text>
         </View>
         <View style={styles.summaryDivider} />
         <View style={styles.summaryItem}>
@@ -179,9 +226,35 @@ export function StatsScreen(): React.JSX.Element {
         </View>
       ) : (
         <>
-          {/* 饼图 */}
+          {/* 饼图 / 折线图 */}
+          <View style={styles.chartSwitch}>
+            {CHART_OPTIONS.map((opt) => (
+              <Pressable
+                key={opt.key}
+                style={[styles.switchTab, chartMode === opt.key && styles.switchTabActive]}
+                onPress={() => setChartMode(opt.key)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: chartMode === opt.key }}
+              >
+                <Text style={[styles.switchText, chartMode === opt.key && styles.switchTextActive]}>
+                  {opt.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+
           <View style={styles.pieSection}>
-            <PieChart slices={slices} size={180} />
+            {chartMode === 'pie' ? (
+              <PieChart slices={slices} size={180} />
+            ) : (
+              <TrendChart
+                points={trend}
+                color={accent}
+                kindLabel={kind === 'expense' ? '支出' : '收入'}
+                average={summary.average}
+                resolveDetail={resolveDetail}
+              />
+            )}
           </View>
 
           {/* 排行榜 */}
@@ -313,6 +386,26 @@ const styles = StyleSheet.create({
   summaryValue: { fontSize: FONT_SIZE.md, fontWeight: '500', color: COLORS.text },
 
   pieSection: { alignItems: 'center', marginBottom: SPACING.lg },
+
+  chartSwitch: {
+    flexDirection: 'row',
+    alignSelf: 'center',
+    gap: SPACING.xs,
+    backgroundColor: COLORS.bgAlt,
+    borderRadius: RADIUS.pill,
+    padding: 3,
+    marginBottom: SPACING.md,
+  },
+  switchTab: {
+    paddingHorizontal: SPACING.md,
+    height: 30,
+    borderRadius: RADIUS.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  switchTabActive: { backgroundColor: COLORS.surface },
+  switchText: { fontSize: FONT_SIZE.sm, color: COLORS.textSecondary },
+  switchTextActive: { color: COLORS.accentDark, fontWeight: '500' },
 
   section: { marginBottom: SPACING.lg },
   sectionTitle: {

@@ -6,6 +6,7 @@ import {
   firstDayOfMonth,
   isFutureDate,
   monthGrid,
+  startOfWeek,
   todayString,
 } from '../src/domain/date';
 import {
@@ -13,9 +14,12 @@ import {
   buildPieSlices,
   convertPeriod,
   inPeriod,
+  kindSummaryInPeriod,
   periodLabel,
   shiftPeriod,
   summaryInPeriod,
+  topTransactionsInPeriod,
+  trendInPeriod,
   type Period,
 } from '../src/domain/stats';
 import { bySubCategoryInPeriod } from '../src/domain/categories';
@@ -213,6 +217,57 @@ describe('周期汇总：summaryInPeriod', () => {
   });
 });
 
+describe('按类型的周期汇总：kindSummaryInPeriod', () => {
+  const txs = [
+    tx({ uuid: 't1', type: 'expense', amount: 3000, occurredOn: '2026-12-01' }),
+    tx({ uuid: 't2', type: 'expense', amount: 2000, occurredOn: '2026-12-10' }),
+    tx({ uuid: 't3', type: 'income', amount: 10000, occurredOn: '2026-12-05' }),
+    tx({ uuid: 't4', type: 'expense', amount: 5000, occurredOn: '2026-11-30' }),
+    tx({ uuid: 't5', type: 'transfer', amount: 999, occurredOn: '2026-12-10' }),
+  ];
+  const month: Period = { kind: 'month', value: '2026-12' };
+
+  it('支出与收入的笔数、平均值各自独立（回归：曾经两个页面显示同一组数字）', () => {
+    const expense = kindSummaryInPeriod(txs, 'expense', month, NOW);
+    const income = kindSummaryInPeriod(txs, 'income', month, NOW);
+
+    expect(expense).toEqual({ amount: 5000, count: 2, average: Math.round(5000 / 11) });
+    expect(income).toEqual({ amount: 10000, count: 1, average: Math.round(10000 / 11) });
+    expect(expense.count).not.toBe(income.count);
+    expect(expense.average).not.toBe(income.average);
+  });
+
+  it('转账不计入任何一类', () => {
+    expect(kindSummaryInPeriod(txs, 'expense', month, NOW).count).toBe(2);
+    expect(kindSummaryInPeriod(txs, 'income', month, NOW).count).toBe(1);
+  });
+
+  it('已删除的交易不计入', () => {
+    const withDeleted = [...txs, tx({ uuid: 'x', type: 'expense', amount: 8888, deletedAt: 2000 })];
+    expect(kindSummaryInPeriod(withDeleted, 'expense', month, NOW).amount).toBe(5000);
+  });
+
+  it('周期外的交易不计入', () => {
+    const day: Period = { kind: 'day', value: '2026-12-10' };
+    expect(kindSummaryInPeriod(txs, 'expense', day, NOW).amount).toBe(2000);
+    expect(kindSummaryInPeriod(txs, 'income', day, NOW).amount).toBe(0);
+  });
+
+  it('平均值：历史月份按完整天数，年视图按已过月份，日视图等于总额', () => {
+    expect(kindSummaryInPeriod(txs, 'expense', { kind: 'month', value: '2026-11' }, NOW).average).toBe(
+      Math.round(5000 / 30),
+    );
+    expect(kindSummaryInPeriod(txs, 'income', { kind: 'year', value: '2026' }, NOW).average).toBe(
+      Math.round(10000 / 12),
+    );
+    expect(kindSummaryInPeriod(txs, 'expense', { kind: 'day', value: '2026-12-10' }, NOW).average).toBe(2000);
+  });
+
+  it('空数据时三项都是 0', () => {
+    expect(kindSummaryInPeriod([], 'expense', month, NOW)).toEqual({ amount: 0, count: 0, average: 0 });
+  });
+});
+
 describe('周期分类聚合：byCategoryInPeriod', () => {
   const txs = [
     tx({ uuid: 't1', categoryUuid: 'food', amount: 3000, occurredOn: '2026-12-01' }),
@@ -350,6 +405,181 @@ describe('周期标题', () => {
 
   it('非法值原样返回，不崩溃', () => {
     expect(periodLabel({ kind: 'day', value: 'bad' })).toBe('bad');
+  });
+});
+
+describe('周工具：startOfWeek', () => {
+  it('周一返回自身', () => {
+    expect(startOfWeek('2026-12-07')).toBe('2026-12-07');
+  });
+
+  it('周中与周日都落在本周的周一（周日算上一周的最后一天）', () => {
+    expect(startOfWeek('2026-12-11')).toBe('2026-12-07'); // 周五
+    expect(startOfWeek('2026-12-13')).toBe('2026-12-07'); // 周日
+  });
+
+  it('跨年周回到上一年的 12 月', () => {
+    expect(startOfWeek('2026-01-01')).toBe('2025-12-29'); // 2026-01-01 是周四
+  });
+
+  it('非法日期原样返回', () => {
+    expect(startOfWeek('bad')).toBe('bad');
+  });
+});
+
+describe('周粒度', () => {
+  const week: Period = { kind: 'week', value: '2026-12-07' };
+
+  it('inPeriod：周一到周日都算，周日不算下一周', () => {
+    expect(inPeriod('2026-12-07', week)).toBe(true);
+    expect(inPeriod('2026-12-13', week)).toBe(true);
+    expect(inPeriod('2026-12-06', week)).toBe(false);
+    expect(inPeriod('2026-12-14', week)).toBe(false);
+  });
+
+  it('periodLabel：同一年只写一次年份，跨年补上', () => {
+    expect(periodLabel(week)).toBe('2026年12月7日–12月13日');
+    expect(periodLabel({ kind: 'week', value: '2025-12-29' })).toBe('2025年12月29日–2026年1月4日');
+  });
+
+  it('shiftPeriod：±1 周，跨月正确', () => {
+    expect(shiftPeriod(week, 1)).toEqual({ kind: 'week', value: '2026-12-14' });
+    expect(shiftPeriod(week, -1)).toEqual({ kind: 'week', value: '2026-11-30' });
+  });
+
+  it('convertPeriod：日 → 周取所在周的周一；月/年 → 周落在含今天或含 1 号的那一周', () => {
+    expect(convertPeriod({ kind: 'day', value: '2026-12-11' }, 'week', NOW)).toEqual({
+      kind: 'week',
+      value: '2026-12-07',
+    });
+    expect(convertPeriod({ kind: 'month', value: '2026-12' }, 'week', NOW)).toEqual({
+      kind: 'week',
+      value: '2026-12-07',
+    });
+    // 11 月 1 号是周日，「含 1 号的那一周」会从上个月伸进来，标题会如实写出来
+    expect(convertPeriod({ kind: 'month', value: '2026-11' }, 'week', NOW)).toEqual({
+      kind: 'week',
+      value: '2026-10-26',
+    });
+  });
+
+  it('平均值：本周按已过天数（周五=5），过去的周按整 7 天', () => {
+    const thisWeek = [tx({ type: 'expense', amount: 7000, occurredOn: '2026-12-08' })];
+    expect(kindSummaryInPeriod(thisWeek, 'expense', week, NOW).average).toBe(Math.round(7000 / 5));
+
+    const lastWeek: Period = { kind: 'week', value: '2026-11-30' };
+    const lastWeekTxs = [tx({ type: 'expense', amount: 7000, occurredOn: '2026-12-01' })];
+    expect(kindSummaryInPeriod(lastWeekTxs, 'expense', lastWeek, NOW).average).toBe(1000);
+  });
+});
+
+describe('折线图数据：trendInPeriod', () => {
+  const txs = [
+    tx({ uuid: 't1', type: 'expense', amount: 3000, occurredOn: '2026-12-01' }),
+    tx({ uuid: 't2', type: 'expense', amount: 2000, occurredOn: '2026-12-10' }),
+    tx({ uuid: 't3', type: 'income', amount: 10000, occurredOn: '2026-12-05' }),
+    tx({ uuid: 't4', type: 'transfer', amount: 999, occurredOn: '2026-12-10' }),
+    tx({ uuid: 't5', type: 'expense', amount: 8888, occurredOn: '2026-12-03', deletedAt: 2000 }),
+  ];
+
+  it('月视图：每天一个点，没记账的日子补 0', () => {
+    const points = trendInPeriod(txs, 'expense', { kind: 'month', value: '2026-11' }, NOW);
+    expect(points).toHaveLength(30);
+    expect(points[0]).toEqual({ key: '2026-11-01', label: '01', title: '2026年11月1日', amount: 0 });
+  });
+
+  it('金额落在对应的日子，转账与已删除的不计', () => {
+    const points = trendInPeriod(txs, 'expense', { kind: 'month', value: '2026-12' }, NOW);
+    expect(points.find((p) => p.key === '2026-12-01')?.amount).toBe(3000);
+    expect(points.find((p) => p.key === '2026-12-10')?.amount).toBe(2000);
+    expect(points.find((p) => p.key === '2026-12-03')?.amount).toBe(0); // 已删除
+    expect(points.find((p) => p.key === '2026-12-05')?.amount).toBe(0); // 那笔是收入
+  });
+
+  it('收入与支出分开统计', () => {
+    const points = trendInPeriod(txs, 'income', { kind: 'month', value: '2026-12' }, NOW);
+    expect(points.find((p) => p.key === '2026-12-05')?.amount).toBe(10000);
+    expect(points.find((p) => p.key === '2026-12-01')?.amount).toBe(0);
+  });
+
+  it('周视图：周一到周日 7 个点', () => {
+    const points = trendInPeriod(txs, 'expense', { kind: 'week', value: '2026-11-30' }, NOW);
+    expect(points.map((p) => p.key)).toEqual([
+      '2026-11-30',
+      '2026-12-01',
+      '2026-12-02',
+      '2026-12-03',
+      '2026-12-04',
+      '2026-12-05',
+      '2026-12-06',
+    ]);
+    expect(points[1]!.amount).toBe(3000);
+  });
+
+  it('当前周期只画到今天为止', () => {
+    const month = trendInPeriod(txs, 'expense', { kind: 'month', value: '2026-12' }, NOW);
+    expect(month).toHaveLength(11); // 12-01 … 12-11
+    const week = trendInPeriod(txs, 'expense', { kind: 'week', value: '2026-12-07' }, NOW);
+    expect(week).toHaveLength(5); // 周一到周五
+    expect(week[week.length - 1]!.key).toBe('2026-12-11');
+  });
+
+  it('年视图：12 个月，每月一个点', () => {
+    const points = trendInPeriod(txs, 'expense', { kind: 'year', value: '2026' }, NOW);
+    expect(points).toHaveLength(12);
+    expect(points[0]!.label).toBe('1月');
+    expect(points[11]).toEqual({ key: '2026-12', label: '12月', title: '2026年12月', amount: 5000 });
+  });
+
+  it('未来的周期与日粒度都返回空数组', () => {
+    expect(trendInPeriod(txs, 'expense', { kind: 'month', value: '2027-01' }, NOW)).toEqual([]);
+    expect(trendInPeriod(txs, 'expense', { kind: 'week', value: '2026-12-14' }, NOW)).toEqual([]);
+    expect(trendInPeriod(txs, 'expense', { kind: 'day', value: '2026-12-10' }, NOW)).toEqual([]);
+  });
+});
+
+describe('点选弹窗数据：topTransactionsInPeriod', () => {
+  const day: Period = { kind: 'day', value: '2026-12-09' };
+  const txs = [
+    tx({ uuid: 'a', type: 'expense', amount: 3000, occurredOn: '2026-12-09' }),
+    tx({ uuid: 'b', type: 'expense', amount: 9000, occurredOn: '2026-12-09' }),
+    tx({ uuid: 'c', type: 'expense', amount: 5000, occurredOn: '2026-12-09' }),
+    tx({ uuid: 'd', type: 'expense', amount: 7000, occurredOn: '2026-12-09' }),
+    tx({ uuid: 'e', type: 'income', amount: 99999, occurredOn: '2026-12-09' }),
+    tx({ uuid: 'f', type: 'transfer', amount: 88888, occurredOn: '2026-12-09' }),
+    tx({ uuid: 'g', type: 'expense', amount: 6000, occurredOn: '2026-12-09', deletedAt: 2000 }),
+    tx({ uuid: 'h', type: 'expense', amount: 4000, occurredOn: '2026-12-10' }),
+  ];
+
+  it('按金额降序取前 N 笔，默认 3 笔', () => {
+    expect(topTransactionsInPeriod(txs, 'expense', day, 3).map((t) => t.uuid)).toEqual(['b', 'd', 'c']);
+    expect(topTransactionsInPeriod(txs, 'expense', day)).toHaveLength(3);
+  });
+
+  it('收入、转账、已删除的不计入', () => {
+    const uuids = topTransactionsInPeriod(txs, 'expense', day, 10).map((t) => t.uuid);
+    expect(uuids).not.toContain('e');
+    expect(uuids).not.toContain('f');
+    expect(uuids).not.toContain('g');
+  });
+
+  it('月周期取当月的（含别的日子）', () => {
+    const month: Period = { kind: 'month', value: '2026-12' };
+    expect(topTransactionsInPeriod(txs, 'expense', month, 2).map((t) => t.uuid)).toEqual(['b', 'd']);
+  });
+
+  it('不足 N 笔时返回全部，没有则返回空数组', () => {
+    const one = [tx({ uuid: 'x', type: 'expense', amount: 100, occurredOn: '2026-12-09' })];
+    expect(topTransactionsInPeriod(one, 'expense', day, 3).map((t) => t.uuid)).toEqual(['x']);
+    expect(topTransactionsInPeriod([], 'expense', day, 3)).toEqual([]);
+  });
+
+  it('金额相同按 uuid 排序，结果稳定', () => {
+    const same = [
+      tx({ uuid: 'z', type: 'expense', amount: 100, occurredOn: '2026-12-09' }),
+      tx({ uuid: 'y', type: 'expense', amount: 100, occurredOn: '2026-12-09' }),
+    ];
+    expect(topTransactionsInPeriod(same, 'expense', day, 2).map((t) => t.uuid)).toEqual(['y', 'z']);
   });
 });
 
