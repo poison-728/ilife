@@ -7,13 +7,14 @@ import { accountTypeEmoji, accountTypeLabel } from '../constants/presets';
 import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
 import { accountBalance, netWorth } from '../domain/balance';
 import { formatCents } from '../domain/money';
-import type { Account, Ledger, Transaction } from '../domain/types';
+import type { Account, Budget, Ledger, Transaction } from '../domain/types';
 import { AccountManageScreen } from './AccountManageScreen';
+import { BudgetSettingsScreen } from './BudgetSettingsScreen';
 import { SubCategoryManageScreen } from './SubCategoryManageScreen';
 import { SyncSettingsScreen } from './SyncSettingsScreen';
 
 /**
- * 我的：成员信息 + 账户余额概览 + 账户/子分类管理入口 + 云同步入口。
+ * 我的：成员信息 + 账户余额概览 + 账户/子分类管理入口 + 云同步入口 + 预算设置。
  *
  * 这里只放已经可用的功能，不做占位按钮——点了没反应比不显示更糟。
  */
@@ -23,12 +24,14 @@ export function ManageScreen(): React.JSX.Element {
   const [managingSubs, setManagingSubs] = useState(false);
   const [managingAccounts, setManagingAccounts] = useState(false);
   const [managingSync, setManagingSync] = useState(false);
+  const [managingBudget, setManagingBudget] = useState(false);
   const [pickingLedger, setPickingLedger] = useState(false);
 
   const [ledger, setLedger] = useState<Ledger | null>(null);
   const [ledgers, setLedgers] = useState<Ledger[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [budget, setBudget] = useState<Budget | null>(null);
 
   useEffect(() => {
     if (repos === null || ledgerUuid === null) return;
@@ -37,6 +40,7 @@ export function ManageScreen(): React.JSX.Element {
     setLedgers(repos.listLedgers());
     setAccounts(repos.listAccounts(ledgerUuid));
     setTransactions(repos.listTransactions(ledgerUuid));
+    setBudget(repos.getBudget(ledgerUuid));
   }, [repos, ledgerUuid, refreshTick]);
 
   const worth = netWorth(accounts, transactions);
@@ -53,6 +57,13 @@ export function ManageScreen(): React.JSX.Element {
             ? '上次同步成功'
             : '已配置';
 
+  const budgetSummary =
+    budget === null || (budget.dailyAmount === 0 && budget.monthlyAmount === 0)
+      ? '未设置'
+      : `每日 ${budget.dailyAmount === 0 ? '未设' : formatCents(budget.dailyAmount)} · 每月 ${
+          budget.monthlyAmount === 0 ? '未设' : formatCents(budget.monthlyAmount)
+        }`;
+
   if (managingSubs) {
     return <SubCategoryManageScreen onClose={() => setManagingSubs(false)} />;
   }
@@ -63,6 +74,10 @@ export function ManageScreen(): React.JSX.Element {
 
   if (managingSync) {
     return <SyncSettingsScreen onClose={() => setManagingSync(false)} />;
+  }
+
+  if (managingBudget) {
+    return <BudgetSettingsScreen onClose={() => setManagingBudget(false)} />;
   }
 
   return (
@@ -171,6 +186,17 @@ export function ManageScreen(): React.JSX.Element {
           <View style={styles.entryBody}>
             <Text style={styles.entryText}>云同步</Text>
             <Text style={styles.entrySub}>{syncSummary}</Text>
+          </View>
+          <Text style={styles.entryArrow}>›</Text>
+        </Pressable>
+        <Pressable
+          style={[styles.entry, styles.entrySpacing]}
+          onPress={() => setManagingBudget(true)}
+          accessibilityRole="button"
+        >
+          <View style={styles.entryBody}>
+            <Text style={styles.entryText}>预算设置</Text>
+            <Text style={styles.entrySub}>{budgetSummary}</Text>
           </View>
           <Text style={styles.entryArrow}>›</Text>
         </Pressable>

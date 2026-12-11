@@ -7,7 +7,7 @@
  */
 
 /** 参与同步的实体类型。将来加模块只需在此登记。 */
-export const ENTITY_TYPES = ['ledgers', 'accounts', 'categories', 'transactions', 'goals'] as const;
+export const ENTITY_TYPES = ['ledgers', 'accounts', 'categories', 'transactions', 'goals', 'budgets'] as const;
 
 export type EntityType = (typeof ENTITY_TYPES)[number];
 

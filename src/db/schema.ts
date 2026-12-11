@@ -15,7 +15,7 @@ import type { SqliteDriver } from './driver';
 import { backfillSubCategories, migrateDefaultAccounts } from './backfill';
 
 /** 当前 schema 版本。新增迁移时 +1。 */
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 interface Migration {
   version: number;
@@ -170,6 +170,26 @@ const MIGRATIONS: Migration[] = [
         key   TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
+    `,
+  },
+  {
+    version: 6,
+    name: '账本预算',
+    sql: `
+      -- 每个账本一条预算；金额是整数「分」，0 表示未设置。
+      -- 带 uuid / updated_at / deleted_at，所以它和账目一样能同步给对端，
+      -- 两台手机看到的超支提示才一致。
+      CREATE TABLE IF NOT EXISTS budgets (
+        uuid           TEXT PRIMARY KEY,
+        ledger_uuid    TEXT NOT NULL,
+        daily_amount   INTEGER NOT NULL DEFAULT 0,
+        monthly_amount INTEGER NOT NULL DEFAULT 0,
+        updated_at     INTEGER NOT NULL,
+        deleted_at     INTEGER
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_budgets_ledger
+        ON budgets(ledger_uuid);
     `,
   },
 ];

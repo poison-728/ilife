@@ -12,7 +12,7 @@
 import type { SqliteDriver, SqlParam } from './driver';
 import { SPECS } from './mappers';
 import type { Member } from '../domain/types';
-import type { Account, Category, Goal, Ledger, Transaction } from '../domain/types';
+import type { Account, Budget, Category, Goal, Ledger, Transaction } from '../domain/types';
 
 function mapAll<T>(rows: Record<string, unknown>[], fromRow: (r: Record<string, unknown>) => T): T[] {
   return rows.map(fromRow);
@@ -283,6 +283,42 @@ export class Repositories {
         goal.status,
         goal.updatedAt,
         goal.deletedAt,
+      ],
+    );
+  }
+
+  // ── 预算 ──────────────────────────────────────────────────────
+
+  /** 账本预算；没设过返回 null */
+  getBudget(ledgerUuid: string): Budget | null {
+    const row = this.db.get<Record<string, unknown>>(
+      `SELECT * FROM budgets WHERE ledger_uuid = ? AND deleted_at IS NULL LIMIT 1`,
+      [ledgerUuid],
+    );
+    return row === null ? null : (SPECS.budgets.fromRow(row) as Budget);
+  }
+
+  /**
+   * 保存预算。
+   *
+   * 调用方负责复用同一账本已有的 uuid：换 uuid 会让同步对端多出一条预算，
+   * 两台手机各显示各的。金额 0 表示「未设置」。
+   */
+  saveBudget(budget: Budget): void {
+    this.db.run(
+      `INSERT INTO budgets (uuid, ledger_uuid, daily_amount, monthly_amount, updated_at, deleted_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(uuid) DO UPDATE SET
+         ledger_uuid = excluded.ledger_uuid, daily_amount = excluded.daily_amount,
+         monthly_amount = excluded.monthly_amount,
+         updated_at = excluded.updated_at, deleted_at = excluded.deleted_at`,
+      [
+        budget.uuid,
+        budget.ledgerUuid,
+        budget.dailyAmount,
+        budget.monthlyAmount,
+        budget.updatedAt,
+        budget.deletedAt,
       ],
     );
   }

@@ -15,6 +15,7 @@ import {
 } from '../src/domain/date';
 import {
   centsToYuanString,
+  compactYuan,
   evaluateAmountExpression,
   formatCents,
   parseYuanInput,
@@ -407,5 +408,24 @@ describe('dateShortLabel：数字键盘日期键的短标签', () => {
     for (const s of samples) {
       expect(dateShortLabel(s, now).length).toBeLessThanOrEqual(11);
     }
+  });
+});
+
+describe('compactYuan：日历格子的紧凑金额', () => {
+  it('整数元不带小数', () => {
+    expect(compactYuan(1200)).toBe('12');
+    expect(compactYuan(0)).toBe('0');
+    expect(compactYuan(100000)).toBe('1000');
+  });
+
+  it('有角时保留一位小数，四舍五入', () => {
+    expect(compactYuan(1250)).toBe('12.5');
+    expect(compactYuan(1240)).toBe('12.4');
+    expect(compactYuan(1255)).toBe('12.6'); // 55 分 → 6 角
+    expect(compactYuan(995)).toBe('10'); // 9.95 → 10
+  });
+
+  it('负数带负号', () => {
+    expect(compactYuan(-1250)).toBe('-12.5');
   });
 });

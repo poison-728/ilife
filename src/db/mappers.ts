@@ -10,6 +10,7 @@ import type { SyncEntity, EntityType } from '../sync/types';
 import type { SqlParam } from './driver';
 import type {
   Account,
+  Budget,
   Category,
   Goal,
   Ledger,
@@ -181,6 +182,24 @@ const GOAL_SPEC: EntitySpec<Goal> = {
   }),
 };
 
+const BUDGET_SPEC: EntitySpec<Budget> = {
+  table: 'budgets',
+  columns: ['ledger_uuid', 'daily_amount', 'monthly_amount'],
+  fromRow: (r) => ({
+    uuid: str(r['uuid']),
+    updatedAt: num(r['updated_at']),
+    deletedAt: nullableNum(r['deleted_at']),
+    ledgerUuid: str(r['ledger_uuid']),
+    dailyAmount: num(r['daily_amount']),
+    monthlyAmount: num(r['monthly_amount']),
+  }),
+  toRow: (e) => ({
+    ledger_uuid: e.ledgerUuid,
+    daily_amount: e.dailyAmount,
+    monthly_amount: e.monthlyAmount,
+  }),
+};
+
 /**
  * 按实体类型索引的映射表，供同步引擎使用（它不关心具体实体形状）。
  * 需要具体类型的业务代码请用下面的 SPECS。
@@ -191,6 +210,7 @@ export const ENTITY_SPECS: Record<EntityType, EntitySpec> = {
   categories: CATEGORY_SPEC as EntitySpec,
   transactions: TRANSACTION_SPEC as EntitySpec,
   goals: GOAL_SPEC as EntitySpec,
+  budgets: BUDGET_SPEC as EntitySpec,
 };
 
 /** 保留具体类型的映射表，供 repositories 使用 */
@@ -200,6 +220,7 @@ export const SPECS = {
   categories: CATEGORY_SPEC,
   transactions: TRANSACTION_SPEC,
   goals: GOAL_SPEC,
+  budgets: BUDGET_SPEC,
 } as const;
 
 /** 同步契约的三列，所有表共有 */

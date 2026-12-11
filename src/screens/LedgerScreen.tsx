@@ -1,33 +1,43 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { TransactionRow } from '../components/TransactionRow';
+import { COLORS, FONT_SIZE, SPACING } from '../constants/theme';
 import { useApp } from '../core/context';
-import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
 import { addMonths, currentMonth, dateLabel, monthLabel } from '../domain/date';
 import { formatCents } from '../domain/money';
 import { groupByDay, monthlySummary, type DayGroup } from '../domain/stats';
 import type { Account, Category, Transaction } from '../domain/types';
+import { CalendarScreen } from './CalendarScreen';
+import { SearchScreen } from './SearchScreen';
 
 export interface LedgerScreenProps {
   /** 点击某笔账：进入编辑 */
   onEdit: (tx: Transaction) => void;
 }
 
+/** 明细页自己托管搜索与日历两个子页面（与「我的」页托管管理页同一套路） */
+type Mode = 'list' | 'search' | 'calendar';
+
 /**
  * 首页 = 账单明细。
  *
- * 顶部给当月收支汇总（与参考图一致），下方按日分组的流水。
- * 点击某笔进入编辑，长按删除——编辑走与记账相同的页面，
+ * 顶部给当月收支汇总（与参考图一致），下方按日分组的流水；
+ * 右上角是搜索与日历入口。点击某笔进入编辑，长按删除——编辑走与记账相同的页面，
  * 所以「改一笔」和「记一笔」的心智模型是一致的。
  */
 export function LedgerScreen({ onEdit }: LedgerScreenProps): React.JSX.Element {
   const { repos, ledgerUuid, member, refreshTick, notifyChanged } = useApp();
 
+  const [mode, setMode] = useState<Mode>('list');
   const [month, setMonth] = useState(() => currentMonth());
+  /** 从日历跳过来的那天：用来滚动定位 */
+  const [focusDate, setFocusDate] = useState<string | null>(null);
   const [groups, setGroups] = useState<DayGroup[]>([]);
   const [allTransactions, setAllTransactions] = useState<Transaction[]>([]);
   const [categories, setCategories] = useState<Map<string, Category>>(new Map());
   const [accounts, setAccounts] = useState<Map<string, Account>>(new Map());
+  const listRef = useRef<FlatList<DayGroup>>(null);
 
   useEffect(() => {
     if (repos === null || ledgerUuid === null) return;
@@ -40,6 +50,16 @@ export function LedgerScreen({ onEdit }: LedgerScreenProps): React.JSX.Element {
   }, [repos, ledgerUuid, month, refreshTick]);
 
   const summary = useMemo(() => monthlySummary(allTransactions, month), [allTransactions, month]);
+
+  // 从日历跳转：滚到那一天
+  useEffect(() => {
+    if (focusDate === null) return;
+    const index = groups.findIndex((g) => g.date === focusDate);
+    if (index < 0) return;
+    requestAnimationFrame(() => {
+      listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0 });
+    });
+  }, [focusDate, groups]);
 
   const handleDelete = useCallback(
     (tx: Transaction) => {
@@ -89,28 +109,74 @@ export function LedgerScreen({ onEdit }: LedgerScreenProps): React.JSX.Element {
     [categories, accounts, handleDelete, onEdit],
   );
 
+  if (mode === 'search') {
+    return <SearchScreen onClose={() => setMode('list')} onEdit={onEdit} />;
+  }
+
+  if (mode === 'calendar') {
+    return (
+      <CalendarScreen
+        onClose={() => setMode('list')}
+        onPickDate={(date) => {
+          setMonth(date.slice(0, 7));
+          setFocusDate(date);
+          setMode('list');
+        }}
+      />
+    );
+  }
+
+  const focusMissing = focusDate !== null && !groups.some((g) => g.date === focusDate);
+
   return (
     <View style={styles.container}>
       {/* 顶部月度汇总 */}
       <View style={styles.header}>
         <View style={styles.monthRow}>
-          <Pressable
-            onPress={() => setMonth((m) => addMonths(m, -1))}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="上个月"
-          >
-            <Text style={styles.monthArrow}>‹</Text>
-          </Pressable>
-          <Text style={styles.monthTitle}>{monthLabel(month)}</Text>
-          <Pressable
-            onPress={() => setMonth((m) => addMonths(m, 1))}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="下个月"
-          >
-            <Text style={styles.monthArrow}>›</Text>
-          </Pressable>
+          <View style={styles.monthSide} />
+          <View style={styles.monthCenter}>
+            <Pressable
+              onPress={() => {
+                setFocusDate(null);
+                setMonth((m) => addMonths(m, -1));
+              }}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="上个月"
+            >
+              <Text style={styles.monthArrow}>‹</Text>
+            </Pressable>
+            <Text style={styles.monthTitle}>{monthLabel(month)}</Text>
+            <Pressable
+              onPress={() => {
+                setFocusDate(null);
+                setMonth((m) => addMonths(m, 1));
+              }}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="下个月"
+            >
+              <Text style={styles.monthArrow}>›</Text>
+            </Pressable>
+          </View>
+          <View style={styles.monthSide}>
+            <Pressable
+              onPress={() => setMode('search')}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="搜索账单"
+            >
+              <Text style={styles.headerIcon}>🔍</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setMode('calendar')}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="日历"
+            >
+              <Text style={styles.headerIcon}>📅</Text>
+            </Pressable>
+          </View>
         </View>
         <View style={styles.summaryRow}>
           <View style={styles.summaryItem}>
@@ -130,6 +196,12 @@ export function LedgerScreen({ onEdit }: LedgerScreenProps): React.JSX.Element {
         </View>
       </View>
 
+      {focusMissing && focusDate !== null && (
+        <View style={styles.jumpNote}>
+          <Text style={styles.jumpNoteText}>{dateLabel(focusDate)} 没有记账记录</Text>
+        </View>
+      )}
+
       {groups.length === 0 ? (
         <View style={styles.empty}>
           <Text style={styles.emptyEmoji}>📝</Text>
@@ -138,79 +210,23 @@ export function LedgerScreen({ onEdit }: LedgerScreenProps): React.JSX.Element {
         </View>
       ) : (
         <FlatList
+          ref={listRef}
           data={groups}
           keyExtractor={(g) => g.date}
           renderItem={renderItem}
           contentContainerStyle={styles.listContent}
+          onScrollToIndexFailed={(info) => {
+            // 行高不固定时 RN 没法一次定位：先按平均行高滚过去，再由下一次渲染接上
+            setTimeout(() => {
+              listRef.current?.scrollToOffset({
+                offset: info.averageItemLength * info.index,
+                animated: true,
+              });
+            }, 60);
+          }}
         />
       )}
     </View>
-  );
-}
-
-interface RowProps {
-  tx: Transaction;
-  category: Category | null;
-  subCategory: Category | null;
-  account: Account | null;
-  toAccount: Account | null;
-  onPress: () => void;
-  onLongPress: () => void;
-}
-
-function TransactionRow({
-  tx,
-  category,
-  subCategory,
-  account,
-  toAccount,
-  onPress,
-  onLongPress,
-}: RowProps): React.JSX.Element {
-  const sign = tx.type === 'income' ? '+' : tx.type === 'expense' ? '-' : '';
-  const title =
-    tx.type === 'transfer'
-      ? `${account?.name ?? '账户'} → ${toAccount?.name ?? '账户'}`
-      : (category?.name ?? '未分类');
-
-  return (
-    <Pressable
-      style={styles.row}
-      onPress={onPress}
-      onLongPress={onLongPress}
-      accessibilityRole="button"
-      accessibilityLabel={`${title} ${formatCents(tx.amount)}，点击编辑，长按删除`}
-    >
-      <View style={[styles.icon, { backgroundColor: (category?.color ?? COLORS.transfer) + '22' }]}>
-        <Text style={styles.iconEmoji}>{category?.icon ?? (tx.type === 'transfer' ? '⇄' : '📌')}</Text>
-      </View>
-      <View style={styles.rowBody}>
-        <View style={styles.rowTitleLine}>
-          <Text style={styles.rowTitle} numberOfLines={1}>
-            {title}
-          </Text>
-          {subCategory !== null && (
-            <View style={styles.subTag}>
-              <Text style={styles.subTagText}>{subCategory.name}</Text>
-            </View>
-          )}
-        </View>
-        <Text style={styles.rowSub} numberOfLines={1}>
-          {tx.type === 'transfer' ? '转账' : (account?.name ?? '')}
-          {tx.note !== '' && ` · ${tx.note}`}
-        </Text>
-      </View>
-      <Text
-        style={[
-          styles.rowAmount,
-          tx.type === 'income' && styles.amountIncome,
-          tx.type === 'expense' && styles.amountExpense,
-        ]}
-      >
-        {sign}
-        {formatCents(tx.amount, { symbol: '' })}
-      </Text>
-    </Pressable>
   );
 }
 
@@ -225,14 +241,13 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
   },
-  monthRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: SPACING.sm,
-  },
+  monthRow: { flexDirection: 'row', alignItems: 'center', marginBottom: SPACING.sm },
+  /** 左侧留白占位，让月份标题始终居中、右上角放两个入口 */
+  monthSide: { width: 72, flexDirection: 'row', justifyContent: 'flex-end', gap: SPACING.sm },
+  monthCenter: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   monthArrow: { fontSize: FONT_SIZE.xxl, color: COLORS.textSecondary, paddingHorizontal: SPACING.md },
   monthTitle: { fontSize: FONT_SIZE.lg, fontWeight: '500', color: COLORS.text },
+  headerIcon: { fontSize: 20 },
   summaryRow: { flexDirection: 'row' },
   summaryItem: { flex: 1, alignItems: 'center' },
   summaryDivider: { width: 1, backgroundColor: COLORS.border },
@@ -240,6 +255,15 @@ const styles = StyleSheet.create({
   summaryValue: { fontSize: FONT_SIZE.md, fontWeight: '500', color: COLORS.text },
   income: { color: COLORS.income },
   expense: { color: COLORS.expense },
+
+  jumpNote: {
+    backgroundColor: COLORS.surfaceAlt,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+  jumpNoteText: { fontSize: FONT_SIZE.xs, color: COLORS.textSecondary },
 
   listContent: { padding: SPACING.md, paddingBottom: SPACING.xl },
 
@@ -253,39 +277,6 @@ const styles = StyleSheet.create({
   },
   dayTitle: { fontSize: FONT_SIZE.sm, color: COLORS.textSecondary, fontWeight: '500' },
   dayTotal: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary },
-
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.md,
-    padding: SPACING.sm,
-    marginBottom: SPACING.xs,
-    minHeight: MIN_TOUCH_SIZE + 8,
-  },
-  icon: {
-    width: 40,
-    height: 40,
-    borderRadius: RADIUS.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: SPACING.sm,
-  },
-  iconEmoji: { fontSize: 18 },
-  rowBody: { flex: 1 },
-  rowTitleLine: { flexDirection: 'row', alignItems: 'center', gap: SPACING.xs },
-  rowTitle: { fontSize: FONT_SIZE.md, color: COLORS.text, flexShrink: 1 },
-  subTag: {
-    paddingHorizontal: SPACING.xs,
-    paddingVertical: 1,
-    borderRadius: RADIUS.xs,
-    backgroundColor: COLORS.bgAlt,
-  },
-  subTagText: { fontSize: FONT_SIZE.xs, color: COLORS.textSecondary },
-  rowSub: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: 2 },
-  rowAmount: { fontSize: FONT_SIZE.lg, fontWeight: '500', color: COLORS.transfer },
-  amountIncome: { color: COLORS.income },
-  amountExpense: { color: COLORS.expense },
 
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   emptyEmoji: { fontSize: 48, marginBottom: SPACING.sm },

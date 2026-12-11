@@ -30,6 +30,21 @@ export function formatCents(cents: number, options?: { showSign?: boolean; symbo
 }
 
 /**
+ * 分 → 紧凑元字符串，给日历格子这类放不下两位小数的地方用。
+ *
+ * 整数元不带小数（1250 → "12.5"、1200 → "12"），一律**整数运算**：
+ * 以「角」为单位四舍五入，不经过浮点元。
+ */
+export function compactYuan(cents: number): string {
+  const negative = cents < 0;
+  const tenths = Math.round(Math.abs(Math.trunc(cents)) / 10);
+  const yuan = Math.floor(tenths / 10);
+  const tenth = tenths % 10;
+  const body = tenth === 0 ? String(yuan) : `${yuan}.${tenth}`;
+  return negative ? `-${body}` : body;
+}
+
+/**
  * 解析用户输入的元金额 → 分。
  *
  * 严格模式：最多两位小数，超过则返回 null。

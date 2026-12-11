@@ -8,7 +8,7 @@ import { migrate, SCHEMA_VERSION } from '../src/db/schema';
 import { SqliteSyncStore } from '../src/db/syncStore';
 import { SqliteEtagCache, SyncMeta } from '../src/db/syncState';
 import { genUuid } from '../src/constants/uuid';
-import type { Account, Category, Transaction } from '../src/domain/types';
+import type { Account, Budget, Category, Transaction } from '../src/domain/types';
 import type { SyncEntity } from '../src/sync/types';
 
 // node:sqlite 是 Node 22 的实验性内置模块，Vite 的解析器不认识 node: 前缀，
@@ -447,6 +447,66 @@ describe('repositories：成员', () => {
 
   it('未初始化时返回 null', () => {
     expect(repo.getMe()).toBeNull();
+  });
+});
+
+describe('repositories：预算', () => {
+  it('没设过时返回 null', () => {
+    expect(repo.getBudget(LEDGER)).toBeNull();
+  });
+
+  it('保存后可读出；同一 uuid 再存是更新而非新增', () => {
+    repo.saveBudget({
+      uuid: 'b1',
+      updatedAt: NOW,
+      deletedAt: null,
+      ledgerUuid: LEDGER,
+      dailyAmount: 5000,
+      monthlyAmount: 150000,
+    });
+    expect(repo.getBudget(LEDGER)).toEqual({
+      uuid: 'b1',
+      updatedAt: NOW,
+      deletedAt: null,
+      ledgerUuid: LEDGER,
+      dailyAmount: 5000,
+      monthlyAmount: 150000,
+    });
+
+    repo.saveBudget({
+      uuid: 'b1',
+      updatedAt: NOW + 1,
+      deletedAt: null,
+      ledgerUuid: LEDGER,
+      dailyAmount: 8000,
+      monthlyAmount: 0,
+    });
+    const after = repo.getBudget(LEDGER)!;
+    expect(after.dailyAmount).toBe(8000);
+    expect(after.monthlyAmount).toBe(0); // 0 = 未设置
+    expect(after.updatedAt).toBe(NOW + 1);
+  });
+
+  it('预算是可同步实体：同步存储能整行读写', async () => {
+    const store = new SqliteSyncStore(db);
+    await store.upsertMany(
+      'budgets',
+      toSync([
+        {
+          uuid: 'b2',
+          updatedAt: NOW,
+          deletedAt: null,
+          ledgerUuid: LEDGER,
+          dailyAmount: 100,
+          monthlyAmount: 200,
+        },
+      ]),
+    );
+
+    const all = await store.readAll('budgets');
+    expect(all).toHaveLength(1);
+    expect((all[0] as Budget).dailyAmount).toBe(100);
+    expect((all[0] as Budget).monthlyAmount).toBe(200);
   });
 });
 

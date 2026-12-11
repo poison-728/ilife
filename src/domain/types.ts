@@ -76,6 +76,19 @@ export interface Goal extends SyncEntity {
   status: GoalStatus;
 }
 
+/**
+ * 账本预算：每个账本一条。
+ *
+ * 金额是整数「分」，**0 表示未设置**（不区分 null，省得两套口径）。
+ */
+export interface Budget extends SyncEntity {
+  ledgerUuid: string;
+  /** 每日预算（分）；0 = 未设置 */
+  dailyAmount: number;
+  /** 每月预算（分）；0 = 未设置 */
+  monthlyAmount: number;
+}
+
 /** 本地成员标识（不同步） */
 export interface Member {
   id: string;
