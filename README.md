@@ -12,10 +12,11 @@
 | --- | --- |
 | M0 技术可行性验证 | ✅ 完成 |
 | M1 单人本地闭环（记账/明细/统计/子分类/账户管理） | ✅ 完成，真机验收通过 |
+| M1+ 完善（编辑账目/补记日期/首页改造/图表日·月·年/饼图/记账弹层/键盘互斥） | ✅ 完成，真机验收通过 |
 | **M2 云盘同步接入界面** | ⬅️ **下一步** |
 | M3 家庭账本 / M4 资产与目标 / M5 导出备份 | 待办 |
 
-**代码量**：源码 36 文件 / 5336 行，测试 7 文件 / 146 个测试全绿。
+**代码量**：源码 39 文件 / 6569 行，测试 8 文件 / 210 个测试全绿。
 
 ---
 
@@ -39,7 +40,7 @@ cd ilife
 npm install
 
 npm run typecheck    # 应零错误
-npm test             # 应 146 个测试全绿
+npm test             # 应 210 个测试全绿
 
 npx expo start       # 手机用 Expo Go 扫终端里的二维码
 ```
@@ -49,7 +50,7 @@ npx expo start       # 手机用 Expo Go 扫终端里的二维码
 ### 常用命令
 
 ```bash
-npm test                               # 全量测试
+npm test                               # 全量测试（210 个）
 npx vitest run test/domain.test.ts     # 只跑一个文件
 npx vitest                             # 监听模式
 
@@ -72,13 +73,13 @@ npx vitest run test/e2e.webdav.test.ts
 ```
 src/
 ├── constants/    纯常量：设计令牌、分类/账户预设、UUID
-├── domain/       ★ 纯函数业务层（金额、余额、统计、分类层级），零依赖最好测
-├── db/           数据访问：驱动抽象、表结构与迁移、repositories（业务查询）
+├── domain/       ★ 纯函数业务层（金额、余额、统计、分类层级、日期），零依赖最好测
+├── db/           数据访问：驱动抽象、表结构与迁移（当前 v4）、repositories（业务查询）
 ├── sync/         ★ 同步层（已写完，未接入界面）：LWW 合并、引擎、WebDAV 后端
 ├── core/         App 状态（DB 初始化、成员、账本、刷新计数器）
-├── components/   NumberPad（自绘数字键盘）、TabBar
-└── screens/      6 个页面
-test/             7 个测试文件
+├── components/   NumberPad（自绘数字键盘）、DatePicker（自绘日历）、PieChart、TabBar
+└── screens/      8 个页面（记账/明细/统计/发现/我的 + 3 个管理页 + 首次启动）
+test/             8 个测试文件
 docs/             M0 验证记录
 ```
 
@@ -104,7 +105,7 @@ docs/             M0 验证记录
 
 ---
 
-## 四个已经踩过的坑
+## 五个已经踩过的坑
 
 **1. 相对导入不能带 `.js` 后缀**
 Metro（React Native 的打包器）会解析失败。项目里一律写 `from './foo'`，不是 `from './foo.js'`。
@@ -117,6 +118,15 @@ Expo 会把它识别成 Expo Router 的路由目录。已改名为 `src/core/`�
 
 **4. WebDAV 请求必须显式设置 `Content-Type: text/xml`**
 否则安卓只报一句毫无线索的 `Network request failed`（React Native 0.62 之后的行为变化）。
+
+**5. 自绘数字键盘与系统键盘必须互斥**
+备注输入框一聚焦，系统键盘会从底部顶上来。若此时自绘键盘仍渲染，**两个键盘叠着占掉大半屏**，分类区被挤到 0 高度，光标手柄还会压在数字键上。`EntryScreen` 监听 `keyboardDidShow` / `keyboardDidHide`，弹起时**不渲染 `NumberPad`**；点金额区用 `Keyboard.dismiss()` 收键盘。新增任何会弹系统键盘的输入框时，确认这条仍然成立。
+
+---
+
+## 两条实现上的硬约束
+
+**日期选择器与饼图都是自绘的，不要引库。** 计划书验收标准是"直接依赖 ≤ 15"，当前正好 15 个，装 `@react-native-community/datetimepicker` 或图表库都会超标。`react-native-svg` 已在依赖里（饼图用它），日期选择器是纯 `View` 网格（`components/DatePicker.tsx`）。
 
 ---
 

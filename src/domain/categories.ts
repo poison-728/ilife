@@ -8,6 +8,7 @@
  */
 
 import { monthOf } from './date';
+import { inPeriod, type Period } from './stats';
 import type { Category, CategoryKind, Transaction } from './types';
 import { isLive } from './types';
 
@@ -90,6 +91,38 @@ export function bySubCategory(
     if (!isLive(tx)) continue;
     if (tx.categoryUuid !== parentCategoryUuid) continue;
     if (month !== null && monthOf(tx.occurredOn) !== month) continue;
+
+    const key = tx.subCategoryUuid;
+    const bucket = buckets.get(key) ?? { amount: 0, count: 0 };
+    bucket.amount += tx.amount;
+    bucket.count += 1;
+    buckets.set(key, bucket);
+    total += tx.amount;
+  }
+
+  return Array.from(buckets.entries())
+    .map(([subCategoryUuid, b]) => ({
+      subCategoryUuid,
+      amount: b.amount,
+      count: b.count,
+      ratio: total === 0 ? 0 : b.amount / total,
+    }))
+    .sort((a, b) => b.amount - a.amount || (a.subCategoryUuid ?? '').localeCompare(b.subCategoryUuid ?? ''));
+}
+
+/** 按子分类聚合（周期版），供图表页按日/月/年下钻。口径与 bySubCategory 一致 */
+export function bySubCategoryInPeriod(
+  transactions: readonly Transaction[],
+  parentCategoryUuid: string,
+  period: Period,
+): SubCategoryStat[] {
+  const buckets = new Map<string | null, { amount: number; count: number }>();
+  let total = 0;
+
+  for (const tx of transactions) {
+    if (!isLive(tx)) continue;
+    if (tx.categoryUuid !== parentCategoryUuid) continue;
+    if (!inPeriod(tx.occurredOn, period)) continue;
 
     const key = tx.subCategoryUuid;
     const bucket = buckets.get(key) ?? { amount: 0, count: 0 };

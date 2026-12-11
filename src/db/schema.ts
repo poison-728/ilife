@@ -15,7 +15,7 @@ import type { SqliteDriver } from './driver';
 import { backfillSubCategories, migrateDefaultAccounts } from './backfill';
 
 /** 当前 schema 版本。新增迁移时 +1。 */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 interface Migration {
   version: number;
@@ -140,6 +140,17 @@ const MIGRATIONS: Migration[] = [
       // 默认账户从「现金/银行卡/电子钱包」改为「现金/微信/支付宝」。
       // 旧「电子钱包」就地改名为微信（uuid 不变，已有交易照常指向它）。
       migrateDefaultAccounts(db, now);
+    },
+  },
+  {
+    version: 4,
+    name: '兜底分类补子标签',
+    run: (db, now) => {
+      // 记账流程改为「子标签必选」后，「其他」这类原本没有子分类预设的
+      // 兜底分类会让用户卡在第二步。这里再跑一次补齐——
+      // backfillSubCategories 对已存在的子分类是幂等的，不会重复添加，
+      // 也不会复活用户删除过的（按墓碑判断）。
+      backfillSubCategories(db, now);
     },
   },
 ];

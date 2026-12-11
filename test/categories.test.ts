@@ -219,11 +219,27 @@ describe('buildCategorySeeds：种子数据的父子关系', () => {
     expect(new Set(uuids).size).toBe(uuids.length);
   });
 
-  it('没有子分类预设的父分类确实没有子分类', () => {
-    // 「其他」没有配子分类预设
+  it('兜底分类「其他」也有子分类（子标签必选，不能让用户卡住）', () => {
     const other = seeds.find((s) => s.name === '其他' && s.kind === 'expense' && s.parentUuid === null);
-    if (other !== undefined) {
-      expect(seeds.filter((s) => s.parentUuid === other.uuid)).toEqual([]);
+    expect(other).toBeDefined();
+    const subs = seeds.filter((s) => s.parentUuid === other!.uuid).map((s) => s.name);
+    expect(subs).toEqual(['日常杂项', '意外支出', '手续费']);
+  });
+
+  it('收入侧的「其他」同样有子分类', () => {
+    const other = seeds.find((s) => s.name === '其他' && s.kind === 'income' && s.parentUuid === null);
+    expect(other).toBeDefined();
+    const subs = seeds.filter((s) => s.parentUuid === other!.uuid).map((s) => s.name);
+    expect(subs).toEqual(['兼职', '礼金', '退款']);
+  });
+
+  it('每个顶级分类都至少有 2 个子分类', () => {
+    // 子标签必选，所以不允许出现「选了主类别却没有子标签可选」的死路
+    const tops = seeds.filter((s) => s.parentUuid === null);
+    expect(tops.length).toBeGreaterThan(0);
+    for (const top of tops) {
+      const subs = seeds.filter((s) => s.parentUuid === top.uuid);
+      expect(subs.length, `「${top.name}」缺少子分类`).toBeGreaterThanOrEqual(2);
     }
   });
 });

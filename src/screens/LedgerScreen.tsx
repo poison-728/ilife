@@ -3,26 +3,43 @@ import { Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native
 
 import { useApp } from '../core/context';
 import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
-import { dateLabel } from '../domain/date';
+import { addMonths, currentMonth, dateLabel, monthLabel } from '../domain/date';
 import { formatCents } from '../domain/money';
-import { groupByDay, type DayGroup } from '../domain/stats';
+import { groupByDay, monthlySummary, type DayGroup } from '../domain/stats';
 import type { Account, Category, Transaction } from '../domain/types';
 
-/** 明细：按日分组，每组显示日合计；长按可删除。 */
-export function LedgerScreen(): React.JSX.Element {
+export interface LedgerScreenProps {
+  /** 点击某笔账：进入编辑 */
+  onEdit: (tx: Transaction) => void;
+}
+
+/**
+ * 首页 = 账单明细。
+ *
+ * 顶部给当月收支汇总（与参考图一致），下方按日分组的流水。
+ * 点击某笔进入编辑，长按删除——编辑走与记账相同的页面，
+ * 所以「改一笔」和「记一笔」的心智模型是一致的。
+ */
+export function LedgerScreen({ onEdit }: LedgerScreenProps): React.JSX.Element {
   const { repos, ledgerUuid, member, refreshTick, notifyChanged } = useApp();
 
+  const [month, setMonth] = useState(() => currentMonth());
   const [groups, setGroups] = useState<DayGroup[]>([]);
+  const [allTransactions, setAllTransactions] = useState<Transaction[]>([]);
   const [categories, setCategories] = useState<Map<string, Category>>(new Map());
   const [accounts, setAccounts] = useState<Map<string, Account>>(new Map());
 
   useEffect(() => {
     if (repos === null || ledgerUuid === null) return;
     const txs = repos.listTransactions(ledgerUuid);
-    setGroups(groupByDay(txs));
+    setAllTransactions(txs);
+    // 只展示选中月份的流水；汇总卡片同样按该月统计
+    setGroups(groupByDay(txs.filter((t) => t.occurredOn.slice(0, 7) === month)));
     setCategories(new Map(repos.listCategories(ledgerUuid).map((c) => [c.uuid, c])));
     setAccounts(new Map(repos.listAccounts(ledgerUuid).map((a) => [a.uuid, a])));
-  }, [repos, ledgerUuid, refreshTick]);
+  }, [repos, ledgerUuid, month, refreshTick]);
+
+  const summary = useMemo(() => monthlySummary(allTransactions, month), [allTransactions, month]);
 
   const handleDelete = useCallback(
     (tx: Transaction) => {
@@ -63,21 +80,61 @@ export function LedgerScreen(): React.JSX.Element {
             }
             account={accounts.get(tx.accountUuid) ?? null}
             toAccount={tx.toAccountUuid === null ? null : (accounts.get(tx.toAccountUuid) ?? null)}
+            onPress={() => onEdit(tx)}
             onLongPress={() => handleDelete(tx)}
           />
         ))}
       </View>
     ),
-    [categories, accounts, handleDelete],
+    [categories, accounts, handleDelete, onEdit],
   );
 
   return (
     <View style={styles.container}>
+      {/* 顶部月度汇总 */}
+      <View style={styles.header}>
+        <View style={styles.monthRow}>
+          <Pressable
+            onPress={() => setMonth((m) => addMonths(m, -1))}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="上个月"
+          >
+            <Text style={styles.monthArrow}>‹</Text>
+          </Pressable>
+          <Text style={styles.monthTitle}>{monthLabel(month)}</Text>
+          <Pressable
+            onPress={() => setMonth((m) => addMonths(m, 1))}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="下个月"
+          >
+            <Text style={styles.monthArrow}>›</Text>
+          </Pressable>
+        </View>
+        <View style={styles.summaryRow}>
+          <View style={styles.summaryItem}>
+            <Text style={styles.summaryLabel}>收入</Text>
+            <Text style={[styles.summaryValue, styles.income]}>{formatCents(summary.income)}</Text>
+          </View>
+          <View style={styles.summaryDivider} />
+          <View style={styles.summaryItem}>
+            <Text style={styles.summaryLabel}>支出</Text>
+            <Text style={[styles.summaryValue, styles.expense]}>{formatCents(summary.expense)}</Text>
+          </View>
+          <View style={styles.summaryDivider} />
+          <View style={styles.summaryItem}>
+            <Text style={styles.summaryLabel}>结余</Text>
+            <Text style={styles.summaryValue}>{formatCents(summary.net)}</Text>
+          </View>
+        </View>
+      </View>
+
       {groups.length === 0 ? (
         <View style={styles.empty}>
           <Text style={styles.emptyEmoji}>📝</Text>
-          <Text style={styles.emptyTitle}>还没有记账</Text>
-          <Text style={styles.emptyHint}>去「记账」页记第一笔吧</Text>
+          <Text style={styles.emptyTitle}>这个月还没有记账</Text>
+          <Text style={styles.emptyHint}>点下方加号记第一笔</Text>
         </View>
       ) : (
         <FlatList
@@ -97,6 +154,7 @@ interface RowProps {
   subCategory: Category | null;
   account: Account | null;
   toAccount: Account | null;
+  onPress: () => void;
   onLongPress: () => void;
 }
 
@@ -106,6 +164,7 @@ function TransactionRow({
   subCategory,
   account,
   toAccount,
+  onPress,
   onLongPress,
 }: RowProps): React.JSX.Element {
   const sign = tx.type === 'income' ? '+' : tx.type === 'expense' ? '-' : '';
@@ -115,7 +174,13 @@ function TransactionRow({
       : (category?.name ?? '未分类');
 
   return (
-    <Pressable style={styles.row} onLongPress={onLongPress} accessibilityRole="button">
+    <Pressable
+      style={styles.row}
+      onPress={onPress}
+      onLongPress={onLongPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${title} ${formatCents(tx.amount)}，点击编辑，长按删除`}
+    >
       <View style={[styles.icon, { backgroundColor: (category?.color ?? COLORS.transfer) + '22' }]}>
         <Text style={styles.iconEmoji}>{category?.icon ?? (tx.type === 'transfer' ? '⇄' : '📌')}</Text>
       </View>
@@ -151,6 +216,31 @@ function TransactionRow({
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
+
+  header: {
+    backgroundColor: COLORS.surface,
+    paddingHorizontal: SPACING.md,
+    paddingTop: SPACING.sm,
+    paddingBottom: SPACING.md,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+  monthRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: SPACING.sm,
+  },
+  monthArrow: { fontSize: FONT_SIZE.xxl, color: COLORS.textSecondary, paddingHorizontal: SPACING.md },
+  monthTitle: { fontSize: FONT_SIZE.lg, fontWeight: '500', color: COLORS.text },
+  summaryRow: { flexDirection: 'row' },
+  summaryItem: { flex: 1, alignItems: 'center' },
+  summaryDivider: { width: 1, backgroundColor: COLORS.border },
+  summaryLabel: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginBottom: 2 },
+  summaryValue: { fontSize: FONT_SIZE.md, fontWeight: '500', color: COLORS.text },
+  income: { color: COLORS.income },
+  expense: { color: COLORS.expense },
+
   listContent: { padding: SPACING.md, paddingBottom: SPACING.xl },
 
   dayGroup: { marginBottom: SPACING.md },
@@ -199,6 +289,6 @@ const styles = StyleSheet.create({
 
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   emptyEmoji: { fontSize: 48, marginBottom: SPACING.sm },
-  emptyTitle: { fontSize: FONT_SIZE.lg, color: COLORS.text, marginBottom: SPACING.xs },
+  emptyTitle: { fontSize: FONT_SIZE.md, color: COLORS.textSecondary, marginBottom: SPACING.xs },
   emptyHint: { fontSize: FONT_SIZE.sm, color: COLORS.textTertiary },
 });

@@ -462,3 +462,78 @@ describe('账户删除', () => {
     expect(repo.countTransactionsForAccount('a1')).toBe(0);
   });
 });
+
+describe('v4 迁移：兜底分类补子标签（子标签必选后必须补）', () => {
+  it('v3 库里「其他」没有子分类 → 升级后补出预设', () => {
+    const db = new NodeSqliteDriver();
+    migrate(db);
+    // 模拟 v3 状态：顶级分类存在但「其他」下无子分类
+    db.exec(`
+      UPDATE schema_meta SET value = '3' WHERE key = 'version';
+      INSERT INTO ledgers VALUES ('l1','personal','m1','我的账本','CNY',100,null);
+      INSERT INTO categories VALUES ('c-other','l1',null,'其他','expense','📦','#90A4AE',13,100,null);
+      INSERT INTO categories VALUES ('c-other-inc','l1',null,'其他','income','💰','#90A4AE',4,100,null);
+    `);
+
+    expect(migrate(db)).toBe(SCHEMA_VERSION);
+
+    const repo = new Repositories(db);
+    const expenseSubs = repo.listCategories('l1').filter((c) => c.parentUuid === 'c-other');
+    expect(expenseSubs.map((s) => s.name)).toEqual(['日常杂项', '意外支出', '手续费']);
+
+    const incomeSubs = repo.listCategories('l1').filter((c) => c.parentUuid === 'c-other-inc');
+    expect(incomeSubs.map((s) => s.name)).toEqual(['兼职', '礼金', '退款']);
+  });
+
+  it('已有子分类的分类不会被重复补', () => {
+    const db = new NodeSqliteDriver();
+    migrate(db);
+    db.exec(`
+      UPDATE schema_meta SET value = '3' WHERE key = 'version';
+      INSERT INTO ledgers VALUES ('l1','personal','m1','我的账本','CNY',100,null);
+      INSERT INTO categories VALUES ('c-food','l1',null,'餐饮','expense','🍜','#FFB74D',0,100,null);
+      INSERT INTO categories VALUES ('s1','l1','c-food','早餐','expense','🏷️','#FFB74D',0,100,null);
+    `);
+
+    migrate(db);
+    const repo = new Repositories(db);
+    const subs = repo.listCategories('l1').filter((c) => c.parentUuid === 'c-food');
+    // 原有 1 个 + 补 4 个（午餐/晚餐/夜宵/下午茶），早餐不重复
+    expect(subs.map((s) => s.name).sort()).toEqual(
+      ['早餐', '午餐', '晚餐', '夜宵', '下午茶'].sort(),
+    );
+    expect(subs.filter((s) => s.name === '早餐')).toHaveLength(1);
+  });
+
+  it('升级后每个顶级分类都有子标签可选（不会卡住用户）', () => {
+    const db = new NodeSqliteDriver();
+    migrate(db);
+    db.exec(`
+      UPDATE schema_meta SET value = '3' WHERE key = 'version';
+      INSERT INTO ledgers VALUES ('l1','personal','m1','我的账本','CNY',100,null);
+      INSERT INTO categories VALUES ('c-other','l1',null,'其他','expense','📦','#90A4AE',13,100,null);
+    `);
+
+    migrate(db);
+    const repo = new Repositories(db);
+    const tops = repo.listCategories('l1').filter((c) => c.parentUuid === null);
+    for (const top of tops) {
+      const subs = repo.listCategories('l1').filter((c) => c.parentUuid === top.uuid);
+      expect(subs.length, `「${top.name}」没有子标签`).toBeGreaterThan(0);
+    }
+  });
+
+  it('用户自定义的分类名不在预设里 → 不会被强行加子标签', () => {
+    const db = new NodeSqliteDriver();
+    migrate(db);
+    db.exec(`
+      UPDATE schema_meta SET value = '3' WHERE key = 'version';
+      INSERT INTO ledgers VALUES ('l1','personal','m1','我的账本','CNY',100,null);
+      INSERT INTO categories VALUES ('c-mine','l1',null,'我的爱好','expense','🎸','#7986CB',0,100,null);
+    `);
+
+    migrate(db);
+    const repo = new Repositories(db);
+    expect(repo.listCategories('l1').filter((c) => c.parentUuid === 'c-mine')).toHaveLength(0);
+  });
+});

@@ -6,6 +6,7 @@ import {
   compareDateStrings,
   currentMonth,
   dateLabel,
+  dateShortLabel,
   isValidDateString,
   lastDayOfMonth,
   monthOf,
@@ -376,5 +377,35 @@ describe('stats：统计口径', () => {
     expect(trend[0]!.expense).toBe(0); // 10 月无数据，补 0
     expect(trend[1]!.expense).toBe(1000);
     expect(trend[2]!.expense).toBe(10000);
+  });
+});
+
+describe('dateShortLabel：数字键盘日期键的短标签', () => {
+  const now = new Date(2026, 11, 11, 12, 0, 0);
+
+  it('今天/昨天只显示相对词，不带日期', () => {
+    expect(dateShortLabel('2026-12-11', now)).toBe('今天');
+    expect(dateShortLabel('2026-12-10', now)).toBe('昨天');
+  });
+
+  it('本年其他日期只显示月日', () => {
+    expect(dateShortLabel('2026-12-08', now)).toBe('12月8日');
+    expect(dateShortLabel('2026-01-03', now)).toBe('1月3日');
+  });
+
+  it('跨年补上年份，否则看不出是哪一年', () => {
+    expect(dateShortLabel('2025-12-08', now)).toBe('2025年12月8日');
+  });
+
+  it('非法日期串原样返回，不抛错', () => {
+    expect(dateShortLabel('2026-02-30', now)).toBe('2026-02-30');
+    expect(dateShortLabel('乱码', now)).toBe('乱码');
+  });
+
+  it('标签长度始终适合 1/4 屏宽的按键', () => {
+    const samples = ['2026-12-11', '2026-12-10', '2026-12-08', '2025-12-08'];
+    for (const s of samples) {
+      expect(dateShortLabel(s, now).length).toBeLessThanOrEqual(11);
+    }
   });
 });
