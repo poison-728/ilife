@@ -1,31 +1,42 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { useApp } from '../core/context';
 import { useSync } from '../core/sync';
 import { accountTypeEmoji, accountTypeLabel } from '../constants/presets';
 import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
 import { accountBalance, netWorth } from '../domain/balance';
+import {
+  DEFAULT_FAMILY_LEDGER_NAME,
+  LEDGER_NAME_MAX,
+  findFamilyLedger,
+  normalizeLedgerName,
+} from '../domain/ledger';
 import { formatCents } from '../domain/money';
 import type { Account, Budget, Ledger, Transaction } from '../domain/types';
 import { AccountManageScreen } from './AccountManageScreen';
+import { BackupScreen } from './BackupScreen';
 import { BudgetSettingsScreen } from './BudgetSettingsScreen';
 import { SubCategoryManageScreen } from './SubCategoryManageScreen';
 import { SyncSettingsScreen } from './SyncSettingsScreen';
 
 /**
- * 我的：成员信息 + 账户余额概览 + 账户/子分类管理入口 + 云同步入口 + 预算设置。
+ * 我的：成员信息 + 账户余额概览 + 账户/子分类管理入口 + 云同步入口 + 预算设置 + 导出备份。
  *
  * 这里只放已经可用的功能，不做占位按钮——点了没反应比不显示更糟。
  */
 export function ManageScreen(): React.JSX.Element {
-  const { repos, ledgerUuid, member, refreshTick, setLedgerUuid } = useApp();
+  const { repos, ledgerUuid, member, refreshTick, setLedgerUuid, createFamilyLedger } = useApp();
   const { credentialsLoaded, credentials, status } = useSync();
   const [managingSubs, setManagingSubs] = useState(false);
   const [managingAccounts, setManagingAccounts] = useState(false);
   const [managingSync, setManagingSync] = useState(false);
   const [managingBudget, setManagingBudget] = useState(false);
+  const [managingBackup, setManagingBackup] = useState(false);
   const [pickingLedger, setPickingLedger] = useState(false);
+  const [creatingFamily, setCreatingFamily] = useState(false);
+  const [familyName, setFamilyName] = useState(DEFAULT_FAMILY_LEDGER_NAME);
+  const [familyNameError, setFamilyNameError] = useState<string | null>(null);
 
   const [ledger, setLedger] = useState<Ledger | null>(null);
   const [ledgers, setLedgers] = useState<Ledger[]>([]);
@@ -44,6 +55,21 @@ export function ManageScreen(): React.JSX.Element {
   }, [repos, ledgerUuid, refreshTick]);
 
   const worth = netWorth(accounts, transactions);
+
+  const familyLedger = findFamilyLedger(ledgers);
+
+  const handleCreateFamily = () => {
+    const normalized = normalizeLedgerName(familyName);
+    if (normalized === null) {
+      setFamilyNameError(
+        familyName.trim() === '' ? '账本名不能为空' : `账本名最多 ${LEDGER_NAME_MAX} 个字`,
+      );
+      return;
+    }
+    createFamilyLedger(normalized);
+    setCreatingFamily(false);
+    setFamilyNameError(null);
+  };
 
   const syncSummary = !credentialsLoaded
     ? '读取中…'
@@ -78,6 +104,10 @@ export function ManageScreen(): React.JSX.Element {
 
   if (managingBudget) {
     return <BudgetSettingsScreen onClose={() => setManagingBudget(false)} />;
+  }
+
+  if (managingBackup) {
+    return <BackupScreen onClose={() => setManagingBackup(false)} />;
   }
 
   return (
@@ -123,11 +153,71 @@ export function ManageScreen(): React.JSX.Element {
               >
                 <Text style={styles.ledgerOptionName}>{l.name}</Text>
                 <Text style={styles.ledgerOptionOwner}>
-                  {l.ownerMemberId === member?.id ? '本机' : '对方（同步而来）'}
+                  {l.type === 'family'
+                    ? '两人共用'
+                    : l.ownerMemberId === member?.id
+                      ? '本机'
+                      : '对方（同步而来）'}
                   {l.uuid === ledgerUuid ? ' · 当前' : ''}
                 </Text>
               </Pressable>
             ))}
+
+          {/* 没有家庭账本时才提供创建入口——已有就只该切换，再建一个会让两人各记各的 */}
+          {familyLedger === null && !creatingFamily && (
+            <Pressable
+              style={[styles.entry, styles.entrySpacing]}
+              onPress={() => {
+                setFamilyName(DEFAULT_FAMILY_LEDGER_NAME);
+                setCreatingFamily(true);
+              }}
+              accessibilityRole="button"
+            >
+              <View style={styles.entryBody}>
+                <Text style={styles.entryText}>创建家庭账本</Text>
+                <Text style={styles.entrySub}>两人共用同一个账本，不必再手动切换</Text>
+              </View>
+              <Text style={styles.entryArrow}>＋</Text>
+            </Pressable>
+          )}
+
+          {creatingFamily && (
+            <View style={styles.familyForm}>
+              <TextInput
+                style={styles.familyInput}
+                value={familyName}
+                onChangeText={setFamilyName}
+                placeholder="账本名"
+                placeholderTextColor={COLORS.textTertiary}
+                maxLength={LEDGER_NAME_MAX}
+                autoFocus
+                returnKeyType="done"
+                onSubmitEditing={handleCreateFamily}
+              />
+              <Text style={styles.familyHint}>
+                {familyNameError ?? `最多 ${LEDGER_NAME_MAX} 个字，创建后对方同步即可看到`}
+              </Text>
+              <View style={styles.familyActions}>
+                <Pressable
+                  style={[styles.familyBtn, styles.familyBtnGhost]}
+                  onPress={() => {
+                    setCreatingFamily(false);
+                    setFamilyNameError(null);
+                  }}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.familyBtnGhostText}>取消</Text>
+                </Pressable>
+                <Pressable
+                  style={[styles.familyBtn, styles.familyBtnPrimary]}
+                  onPress={handleCreateFamily}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.familyBtnPrimaryText}>创建并切换</Text>
+                </Pressable>
+              </View>
+            </View>
+          )}
         </View>
       </View>
 
@@ -216,6 +306,17 @@ export function ManageScreen(): React.JSX.Element {
           <Text style={styles.entryText}>子分类管理</Text>
           <Text style={styles.entryArrow}>›</Text>
         </Pressable>
+        <Pressable
+          style={[styles.entry, styles.entrySpacing]}
+          onPress={() => setManagingBackup(true)}
+          accessibilityRole="button"
+        >
+          <View style={styles.entryBody}>
+            <Text style={styles.entryText}>导出与备份</Text>
+            <Text style={styles.entrySub}>导出 CSV、完整备份，或从备份恢复</Text>
+          </View>
+          <Text style={styles.entryArrow}>›</Text>
+        </Pressable>
       </View>
 
       <Text style={styles.footer}>
@@ -299,6 +400,36 @@ const styles = StyleSheet.create({
   entryText: { fontSize: FONT_SIZE.md, color: COLORS.text },
   entrySub: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: 2 },
   entryArrow: { fontSize: FONT_SIZE.xl, color: COLORS.textTertiary },
+
+  familyForm: { marginTop: SPACING.sm },
+  familyInput: {
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: SPACING.sm,
+    height: MIN_TOUCH_SIZE,
+    fontSize: FONT_SIZE.md,
+    color: COLORS.text,
+    backgroundColor: COLORS.background,
+  },
+  familyHint: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: SPACING.xs },
+  familyActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: SPACING.sm,
+    marginTop: SPACING.sm,
+  },
+  familyBtn: {
+    height: MIN_TOUCH_SIZE,
+    paddingHorizontal: SPACING.md,
+    borderRadius: RADIUS.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  familyBtnGhost: { backgroundColor: COLORS.bgAlt },
+  familyBtnGhostText: { fontSize: FONT_SIZE.sm, color: COLORS.textSecondary },
+  familyBtnPrimary: { backgroundColor: COLORS.accent },
+  familyBtnPrimaryText: { fontSize: FONT_SIZE.sm, color: COLORS.white, fontWeight: '500' },
 
   footer: {
     fontSize: FONT_SIZE.xs,

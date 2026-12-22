@@ -98,6 +98,22 @@ export interface Member {
   createdAt: number;
 }
 
+/**
+ * 成员资料（**可同步**）。
+ *
+ * 与本地 `members` 表分工：
+ *   - `Member` 回答「这台设备是谁」，带 is_me，不同步
+ *   - `MemberProfile` 回答「这个成员 ID 叫什么名字」，要同步给对端
+ *
+ * uuid 直接取成员 ID：天然保证「一人一条」，两台设备各自生成也不会撞出两条。
+ * 改名靠 updatedAt 走 LWW，不需要额外的冲突规则。
+ */
+export interface MemberProfile extends SyncEntity {
+  memberId: string;
+  nickname: string;
+  avatar: string;
+}
+
 /** 未删除的实体集合，供业务层使用 */
 export function isLive(entity: SyncEntity): boolean {
   return entity.deletedAt === null;

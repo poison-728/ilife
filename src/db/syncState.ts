@@ -13,6 +13,7 @@ import type { EtagCache } from '../sync/types';
 
 const LAST_SYNCED_AT = 'last_synced_at';
 const CURRENT_LEDGER = 'current_ledger_uuid';
+const DISMISSED_FAMILY = 'dismissed_family_ledgers';
 
 export class SqliteEtagCache implements EtagCache {
   constructor(private readonly db: SqliteDriver) {}
@@ -84,6 +85,38 @@ export class SyncMeta {
       `INSERT INTO sync_meta (key, value) VALUES (?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
       [CURRENT_LEDGER, uuid],
+    );
+  }
+
+  /**
+   * 用户已忽略「发现家庭账本」提示的账本 uuid。
+   *
+   * 存在这里而不是组件 state：提示一旦点掉就不该再弹，
+   * 否则每次同步拉到数据都会重新提示一次，比不提示更烦人。
+   */
+  getDismissedFamilyLedgers(): string[] {
+    const row = this.db.get<{ value: string }>(
+      `SELECT value FROM sync_meta WHERE key = ?`,
+      [DISMISSED_FAMILY],
+    );
+    if (row === null) return [];
+    try {
+      const parsed: unknown = JSON.parse(row.value);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((v): v is string => typeof v === 'string');
+    } catch {
+      // 存坏了就当没有：宁可多提示一次，也不能因此抛错影响同步
+      return [];
+    }
+  }
+
+  dismissFamilyLedger(uuid: string): void {
+    const current = this.getDismissedFamilyLedgers();
+    if (current.includes(uuid)) return;
+    this.db.run(
+      `INSERT INTO sync_meta (key, value) VALUES (?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      [DISMISSED_FAMILY, JSON.stringify([...current, uuid])],
     );
   }
 }

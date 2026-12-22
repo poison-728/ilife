@@ -565,6 +565,10 @@ describe('迁移 v1 → v2：存量数据不能丢', () => {
     // 手工搭一个 v1 库：只有 v1 的迁移内容，没有 sub_category_uuid 列
     legacy.exec(`
       CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE members (
+        id TEXT PRIMARY KEY, nickname TEXT NOT NULL, avatar TEXT NOT NULL DEFAULT '',
+        is_me INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+      );
       CREATE TABLE ledgers (
         uuid TEXT PRIMARY KEY, type TEXT NOT NULL, owner_member_id TEXT,
         name TEXT NOT NULL, currency TEXT NOT NULL DEFAULT 'CNY',
@@ -631,5 +635,102 @@ describe('迁移 v1 → v2：存量数据不能丢', () => {
     migrate(d);
     expect(() => migrate(d)).not.toThrow();
     expect(migrate(d)).toBe(SCHEMA_VERSION);
+  });
+});
+
+describe('家庭账本：创建与幂等', () => {
+  function familyParams(ledgerUuid: string, name = '家庭账本') {
+    return {
+      memberId: 'member-a',
+      ledgerUuid,
+      ledgerName: name,
+      categories: [{ uuid: 'fc-1', parentUuid: null, name: '餐饮', kind: 'expense' as const, icon: '🍜', color: '#FFB74D', sortOrder: 0 }],
+      accounts: [{ uuid: 'fa-1', name: '现金', type: 'cash' as const, initialBalance: 0, sortOrder: 0 }],
+      now: NOW,
+    };
+  }
+
+  it('创建后账本、分类、账户一并就位（缺分类会卡住记账）', () => {
+    const { ledger, created } = repo.createFamilyLedger(familyParams('fam-1'));
+
+    expect(created).toBe(true);
+    expect(ledger.type).toBe('family');
+    expect(ledger.ownerMemberId).toBeNull(); // 两人平等共用，没有所有者
+    expect(repo.getLedger('fam-1')?.name).toBe('家庭账本');
+    expect(repo.listCategories('fam-1')).toHaveLength(1);
+    expect(repo.listAccounts('fam-1')).toHaveLength(1);
+  });
+
+  it('已有家庭账本时绝不创建第二个——两人各记各的比没有更糟', () => {
+    repo.createFamilyLedger(familyParams('fam-1'));
+    const second = repo.createFamilyLedger(familyParams('fam-2', '第二个家庭'));
+
+    expect(second.created).toBe(false);
+    expect(second.ledger.uuid).toBe('fam-1'); // 返回已存在的那一个
+    expect(repo.listLedgers().filter((l) => l.type === 'family')).toHaveLength(1);
+  });
+
+  it('已有个人账本不妨碍创建家庭账本（与 seedIfEmpty 的区别）', () => {
+    repo.saveLedger({
+      uuid: 'personal-1',
+      updatedAt: NOW,
+      deletedAt: null,
+      type: 'personal',
+      ownerMemberId: 'member-a',
+      name: '我的账本',
+      currency: 'CNY',
+    });
+    expect(repo.listLedgers().some((l) => l.type === 'personal')).toBe(true);
+
+    const { created } = repo.createFamilyLedger(familyParams('fam-1'));
+    expect(created).toBe(true);
+    expect(repo.listLedgers()).toHaveLength(2);
+  });
+
+  it('账本、分类、账户是一个事务：中途失败全部回滚', () => {
+    const before = repo.listLedgers().length;
+
+    expect(() =>
+      repo.createFamilyLedger({
+        ...familyParams('fam-bad'),
+        // 违反 CHECK：kind 只能是 expense / income
+        categories: [{ uuid: 'bad', parentUuid: null, name: '坏分类', kind: 'weird' as never, icon: '', color: '', sortOrder: 0 }],
+      }),
+    ).toThrow();
+
+    expect(repo.listLedgers()).toHaveLength(before);
+    expect(repo.getLedger('fam-bad')).toBeNull();
+    expect(repo.listCategories('fam-bad')).toHaveLength(0);
+  });
+
+  it('家庭账本同样能通过同步存储整行读写（它本来就是同步实体）', async () => {
+    const store = new SqliteSyncStore(db);
+    const { ledger } = repo.createFamilyLedger(familyParams('fam-1'));
+
+    const all = await store.readAll('ledgers');
+    expect(all.map((l) => l.uuid)).toContain(ledger.uuid);
+  });
+});
+
+describe('syncState：已忽略的家庭账本提示', () => {
+  it('没记录时返回空数组', () => {
+    expect(new SyncMeta(db).getDismissedFamilyLedgers()).toEqual([]);
+  });
+
+  it('忽略后记住，且不重复累加', () => {
+    const meta = new SyncMeta(db);
+    meta.dismissFamilyLedger('fam-1');
+    meta.dismissFamilyLedger('fam-1');
+    meta.dismissFamilyLedger('fam-2');
+
+    expect(meta.getDismissedFamilyLedgers()).toEqual(['fam-1', 'fam-2']);
+  });
+
+  it('存坏了当没有——宁可多提示一次，也不能抛错影响同步', () => {
+    db.run(
+      `INSERT INTO sync_meta (key, value) VALUES ('dismissed_family_ledgers', '不是 JSON')
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    );
+    expect(new SyncMeta(db).getDismissedFamilyLedgers()).toEqual([]);
   });
 });

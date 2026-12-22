@@ -6,8 +6,21 @@
  * 新增实体类型时，只需在 ENTITY_TYPES 里登记，同步代码零改动。
  */
 
-/** 参与同步的实体类型。将来加模块只需在此登记。 */
-export const ENTITY_TYPES = ['ledgers', 'accounts', 'categories', 'transactions', 'goals', 'budgets'] as const;
+/**
+ * 参与同步的实体类型。将来加模块只需在此登记。
+ *
+ * `memberProfiles` 是成员资料（昵称/头像）。它必须同步，否则对端的账目
+ * 到了本机只剩一串成员 ID——CSV 导出、成员对比都认不出是谁记的。
+ */
+export const ENTITY_TYPES = [
+  'ledgers',
+  'accounts',
+  'categories',
+  'transactions',
+  'goals',
+  'budgets',
+  'memberProfiles',
+] as const;
 
 export type EntityType = (typeof ENTITY_TYPES)[number];
 

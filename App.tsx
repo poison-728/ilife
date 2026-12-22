@@ -7,6 +7,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppProvider, useApp } from './src/core/context';
 import { SyncProvider } from './src/core/sync';
+import { FamilyLedgerBanner } from './src/components/FamilyLedgerBanner';
 import { SyncBanner } from './src/components/SyncBanner';
 import { TabBar, type TabKey } from './src/components/TabBar';
 import { COLORS, FONT_SIZE, SPACING } from './src/constants/theme';
@@ -55,6 +56,8 @@ function Root(): React.JSX.Element {
     <SafeAreaView style={styles.root}>
       {/* 同步失败必须看得见：启动同步失败时用户未必会去看「我的 → 云同步」 */}
       <SyncBanner />
+      {/* 对方建了家庭账本：只提示不自动切，自动切会让人记错账本 */}
+      <FamilyLedgerBanner />
       <View style={styles.body}>
         {tab === 'home' && (
           <LedgerScreen

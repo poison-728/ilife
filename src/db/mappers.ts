@@ -14,6 +14,7 @@ import type {
   Category,
   Goal,
   Ledger,
+  MemberProfile,
   Transaction,
 } from '../domain/types';
 
@@ -201,6 +202,29 @@ const BUDGET_SPEC: EntitySpec<Budget> = {
 };
 
 /**
+ * 成员资料。
+ *
+ * uuid 就是成员 ID，所以「一人一条」由主键保证，不需要额外的唯一索引。
+ */
+const MEMBER_PROFILE_SPEC: EntitySpec<MemberProfile> = {
+  table: 'member_profiles',
+  columns: ['member_id', 'nickname', 'avatar'],
+  fromRow: (r) => ({
+    uuid: str(r['uuid']),
+    updatedAt: num(r['updated_at']),
+    deletedAt: nullableNum(r['deleted_at']),
+    memberId: str(r['member_id']),
+    nickname: str(r['nickname']),
+    avatar: str(r['avatar']),
+  }),
+  toRow: (e) => ({
+    member_id: e.memberId,
+    nickname: e.nickname,
+    avatar: e.avatar,
+  }),
+};
+
+/**
  * 按实体类型索引的映射表，供同步引擎使用（它不关心具体实体形状）。
  * 需要具体类型的业务代码请用下面的 SPECS。
  */
@@ -211,6 +235,7 @@ export const ENTITY_SPECS: Record<EntityType, EntitySpec> = {
   transactions: TRANSACTION_SPEC as EntitySpec,
   goals: GOAL_SPEC as EntitySpec,
   budgets: BUDGET_SPEC as EntitySpec,
+  memberProfiles: MEMBER_PROFILE_SPEC as EntitySpec,
 };
 
 /** 保留具体类型的映射表，供 repositories 使用 */
@@ -221,6 +246,7 @@ export const SPECS = {
   transactions: TRANSACTION_SPEC,
   goals: GOAL_SPEC,
   budgets: BUDGET_SPEC,
+  memberProfiles: MEMBER_PROFILE_SPEC,
 } as const;
 
 /** 同步契约的三列，所有表共有 */

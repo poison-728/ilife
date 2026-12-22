@@ -170,3 +170,47 @@ export function migrateDefaultAccounts(db: SqliteDriver, now: number): string[] 
 
   return changes;
 }
+
+/**
+ * 给本地成员补建可同步的资料行（迁移 v7）。
+ *
+ * 只补「还没有资料」的成员，绝不覆盖已有行：
+ * 已有行可能是对端同步过来的更晚版本，覆盖它等于用本机的旧昵称把它挤掉。
+ *
+ * uuid 取成员 ID，与运行时写入保持同一口径，保证幂等——重复启动不会补出第二条。
+ *
+ * @returns 新建的资料条数
+ */
+export function backfillMemberProfiles(db: SqliteDriver, now: number): number {
+  // 迁移绝不能让 App 起不来：库若缺 members 表（异常损坏或测试夹具），
+  // 直接查会抛错并中断整次迁移。这里先探一下，缺表就跳过。
+  const hasMembers = db.get<{ name: string }>(
+    `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'members'`,
+  );
+  if (hasMembers === null) return 0;
+
+  const members = db.all<{ id: string; nickname: string; avatar: string }>(
+    `SELECT id, nickname, avatar FROM members`,
+  );
+
+  let inserted = 0;
+
+  for (const member of members) {
+    // 含墓碑一起查：已被删除的资料不应被迁移复活
+    const existing = db.get<{ uuid: string }>(
+      `SELECT uuid FROM member_profiles WHERE uuid = ?`,
+      [member.id],
+    );
+    if (existing !== null) continue;
+
+    db.run(
+      `INSERT INTO member_profiles (
+         uuid, member_id, nickname, avatar, updated_at, deleted_at
+       ) VALUES (?, ?, ?, ?, ?, NULL)`,
+      [member.id, member.id, member.nickname, member.avatar, now],
+    );
+    inserted += 1;
+  }
+
+  return inserted;
+}

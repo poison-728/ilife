@@ -11,7 +11,7 @@
 
 import type { SqliteDriver, SqlParam } from './driver';
 import { SPECS } from './mappers';
-import type { Member } from '../domain/types';
+import type { Member, MemberProfile } from '../domain/types';
 import type { Account, Budget, Category, Goal, Ledger, Transaction } from '../domain/types';
 
 function mapAll<T>(rows: Record<string, unknown>[], fromRow: (r: Record<string, unknown>) => T): T[] {
@@ -45,6 +45,49 @@ export class Repositories {
         [member.id, member.nickname, member.avatar, member.createdAt],
       );
     });
+  }
+
+  // ── 成员资料（可同步）──────────────────────────────────────────
+
+  /** 全部成员资料（含对端同步过来的），用于把成员 ID 换成名字 */
+  listMemberProfiles(): MemberProfile[] {
+    const rows = this.db.all<Record<string, unknown>>(
+      `SELECT * FROM member_profiles WHERE deleted_at IS NULL ORDER BY uuid`,
+    );
+    return mapAll(rows, SPECS.memberProfiles.fromRow);
+  }
+
+  getMemberProfile(memberId: string): MemberProfile | null {
+    const row = this.db.get<Record<string, unknown>>(
+      `SELECT * FROM member_profiles WHERE member_id = ? AND deleted_at IS NULL LIMIT 1`,
+      [memberId],
+    );
+    return row === null ? null : SPECS.memberProfiles.fromRow(row);
+  }
+
+  /**
+   * 保存成员资料。
+   *
+   * 调用方负责带上正确的 updatedAt：改名必须让时间前进，
+   * 否则 LWW 会判本机版本更旧，对端的修改就推不上去。
+   */
+  saveMemberProfile(profile: MemberProfile): void {
+    this.db.run(
+      `INSERT INTO member_profiles (uuid, member_id, nickname, avatar, updated_at, deleted_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(uuid) DO UPDATE SET
+         member_id = excluded.member_id, nickname = excluded.nickname,
+         avatar = excluded.avatar,
+         updated_at = excluded.updated_at, deleted_at = excluded.deleted_at`,
+      [
+        profile.uuid,
+        profile.memberId,
+        profile.nickname,
+        profile.avatar,
+        profile.updatedAt,
+        profile.deletedAt,
+      ],
+    );
   }
 
   // ── 账本 ──────────────────────────────────────────────────────
@@ -370,6 +413,67 @@ export class Repositories {
     });
 
     return true;
+  }
+
+  /**
+   * 创建家庭账本，并播种默认分类与账户。
+   *
+   * 与 `seedIfEmpty` 的区别：那个是「首次启动才播种」（已有账本就跳过），
+   * 这个是「用户明确要新建一个家庭账本」，所以**不因已有账本而跳过**。
+   *
+   * 但仍然**幂等**：已有家庭账本时直接返回它，绝不创建第二个——
+   * 两个家庭账本会让两人各记各的，比没有家庭账本更糟。
+   *
+   * 整个过程一个事务：账本、分类、账户要么全成功，要么全回滚。
+   * 播种一半的账本是无法记账的（子标签必选，缺分类就卡住）。
+   *
+   * @returns 新建的账本；已有家庭账本时返回已存在的那一个
+   */
+  createFamilyLedger(params: {
+    memberId: string;
+    ledgerUuid: string;
+    ledgerName: string;
+    categories: readonly Omit<Category, 'ledgerUuid' | 'updatedAt' | 'deletedAt'>[];
+    accounts: readonly Omit<Account, 'ledgerUuid' | 'updatedAt' | 'deletedAt'>[];
+    now: number;
+  }): { ledger: Ledger; created: boolean } {
+    const existing = this.listLedgers().find((l) => l.type === 'family');
+    if (existing !== undefined) return { ledger: existing, created: false };
+
+    const ledger: Ledger = {
+      uuid: params.ledgerUuid,
+      updatedAt: params.now,
+      deletedAt: null,
+      type: 'family',
+      // 家庭账本没有「所有者」：两人平等共用
+      ownerMemberId: null,
+      name: params.ledgerName,
+      currency: 'CNY',
+    };
+
+    this.db.transaction(() => {
+      this.saveLedger(ledger);
+
+      for (const c of params.categories) {
+        this.saveCategory({
+          ...c,
+          ledgerUuid: params.ledgerUuid,
+          updatedAt: params.now,
+          deletedAt: null,
+        });
+      }
+
+      for (const a of params.accounts) {
+        this.saveAccount({
+          ...a,
+          ledgerUuid: params.ledgerUuid,
+          updatedAt: params.now,
+          deletedAt: null,
+        });
+      }
+    });
+
+    return { ledger, created: true };
   }
 
   /** 统计记录数，用于调试与验收抽查 */

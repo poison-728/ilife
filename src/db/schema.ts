@@ -12,10 +12,10 @@
  */
 
 import type { SqliteDriver } from './driver';
-import { backfillSubCategories, migrateDefaultAccounts } from './backfill';
+import { backfillMemberProfiles, backfillSubCategories, migrateDefaultAccounts } from './backfill';
 
 /** 当前 schema 版本。新增迁移时 +1。 */
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 interface Migration {
   version: number;
@@ -191,6 +191,32 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_budgets_ledger
         ON budgets(ledger_uuid);
     `,
+  },
+  {
+    version: 7,
+    name: '成员资料（可同步）',
+    sql: `
+      -- 此前成员只存在本地 members 表里，不参与同步：对端的账目到了本机
+      -- 只剩一串成员 ID，CSV 导出与成员对比都认不出是谁记的。
+      -- 这张表把「成员 ID → 昵称/头像」变成可同步实体。
+      --
+      -- uuid 直接取成员 ID：主键即保证「一人一条」，两台设备各自生成也不会撞出两条。
+      CREATE TABLE IF NOT EXISTS member_profiles (
+        uuid       TEXT PRIMARY KEY,
+        member_id  TEXT NOT NULL,
+        nickname   TEXT NOT NULL,
+        avatar     TEXT NOT NULL DEFAULT '',
+        updated_at INTEGER NOT NULL,
+        deleted_at INTEGER
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_member_profiles_member
+        ON member_profiles(member_id);
+    `,
+    run: (db, now) => {
+      // 存量用户：本机成员也要有资料，否则本机推给对端时仍然没有名字
+      backfillMemberProfiles(db, now);
+    },
   },
 ];
 

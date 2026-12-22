@@ -12,6 +12,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { DEFAULT_PERSONAL_LEDGER_NAME } from '../constants/presets';
 import { genUuid } from '../constants/uuid';
 import { buildAccountSeeds, buildCategorySeeds } from '../domain/seed';
+import { pickStartupLedger, normalizeLedgerName } from '../domain/ledger';
 import { ExpoSqliteDriver } from '../db/expoDriver';
 import { Repositories } from '../db/repositories';
 import { migrate } from '../db/schema';
@@ -34,9 +35,21 @@ export interface AppState {
   driver: SqliteDriver | null;
   /** 首次启动：创建成员并播种默认数据 */
   createMember: (nickname: string) => void;
+  /**
+   * 创建家庭账本并切过去。
+   *
+   * 已有家庭账本时不会创建第二个（两人各记各的比没有更糟），而是直接切到已有的那个。
+   * @returns 是否真的新建了
+   */
+  createFamilyLedger: (name: string) => boolean;
   setLedgerUuid: (uuid: string) => void;
   /** 通知所有页面数据已变 */
   notifyChanged: () => void;
+  /**
+   * 从备份恢复后调用：成员与账本可能整体换掉了，
+   * 必须重新从库里读一遍，否则界面还停在恢复前的状态。
+   */
+  reload: () => void;
 }
 
 const AppContext = createContext<AppState | null>(null);
@@ -62,17 +75,32 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       setMember(me);
 
       const ledgers = repositories.listLedgers();
-      // 记住上次选的账本：两台手机的账本可能同名，靠列表顺序决定默认账本并不可靠
+      // 记住上次选的账本：两台手机的账本可能同名，靠列表顺序决定默认账本并不可靠。
+      // 没有记住的选择时优先停在家庭账本——两人共用，不必再手动切换。
       const saved = new SyncMeta(driverInstance).getCurrentLedgerUuid();
-      const initial =
-        saved !== null && ledgers.some((l) => l.uuid === saved) ? saved : (ledgers[0]?.uuid ?? null);
-      setLedgerUuidState(initial);
+      setLedgerUuidState(pickStartupLedger(ledgers, saved));
       setReady(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setReady(true);
     }
   }, []);
+
+  /**
+   * 重新从库里读成员与账本。
+   *
+   * 只在「数据被整体替换」时用（目前只有从备份恢复）：
+   * 恢复后成员可能变了、原来的账本可能不存在了，
+   * 沿用内存里的旧值会让界面显示一份已经不存在的数据。
+   */
+  const reload = useCallback(() => {
+    if (repos === null || driver === null) return;
+    setMember(repos.getMe());
+    const ledgers = repos.listLedgers();
+    const saved = new SyncMeta(driver).getCurrentLedgerUuid();
+    setLedgerUuidState(pickStartupLedger(ledgers, saved));
+    setRefreshTick((n) => n + 1);
+  }, [repos, driver]);
 
   const notifyChanged = useCallback(() => {
     setRefreshTick((n) => n + 1);
@@ -93,6 +121,15 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         createdAt: now,
       };
       repos.saveMe(newMember);
+      // 同步给对端用：只写本地 members 的话，对端拿到的账目只剩一串成员 ID
+      repos.saveMemberProfile({
+        uuid: newMember.id,
+        updatedAt: now,
+        deletedAt: null,
+        memberId: newMember.id,
+        nickname: newMember.nickname,
+        avatar: newMember.avatar,
+      });
 
       const ledgerUuidNew = genUuid();
       repos.seedIfEmpty({
@@ -119,6 +156,30 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     [driver],
   );
 
+  const createFamilyLedger = useCallback(
+    (name: string): boolean => {
+      if (repos === null || member === null) return false;
+      const normalized = normalizeLedgerName(name);
+      if (normalized === null) return false;
+
+      const { ledger, created } = repos.createFamilyLedger({
+        memberId: member.id,
+        ledgerUuid: genUuid(),
+        ledgerName: normalized,
+        categories: buildCategorySeeds(),
+        accounts: buildAccountSeeds(),
+        now: Date.now(),
+      });
+
+      // 无论新建还是已存在，都切过去：用户的意图就是「我要用家庭账本」
+      setLedgerUuidState(ledger.uuid);
+      if (driver !== null) new SyncMeta(driver).setCurrentLedgerUuid(ledger.uuid);
+      notifyChanged();
+      return created;
+    },
+    [repos, member, driver, notifyChanged],
+  );
+
   const value = useMemo<AppState>(
     () => ({
       ready,
@@ -129,10 +190,15 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       repos,
       driver,
       createMember,
+      createFamilyLedger,
       setLedgerUuid,
       notifyChanged,
+      reload,
     }),
-    [ready, error, member, ledgerUuid, refreshTick, repos, driver, createMember, setLedgerUuid, notifyChanged],
+    [
+      ready, error, member, ledgerUuid, refreshTick, repos, driver,
+      createMember, createFamilyLedger, setLedgerUuid, notifyChanged, reload,
+    ],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

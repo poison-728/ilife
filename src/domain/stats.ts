@@ -176,6 +176,50 @@ export function byMember(
   );
 }
 
+/**
+ * 按记账人聚合（周期版），用于图表页的「成员对比」。
+ *
+ * 与 `byMember` 的区别：那个只认月份，图表页是周 / 月 / 年三档，
+ * 口径必须与同页的分类占比、趋势完全一致，否则同一页会出现两个数字。
+ *
+ * `ratio` 是「该成员占当期总额的比重」，与分类占比同一口径。
+ */
+export interface MemberPeriodStat {
+  memberId: string;
+  amount: number;
+  count: number;
+  ratio: number;
+}
+
+export function byMemberInPeriod(
+  transactions: readonly Transaction[],
+  kind: 'income' | 'expense',
+  period: Period,
+): MemberPeriodStat[] {
+  const buckets = new Map<string, { amount: number; count: number }>();
+  let total = 0;
+
+  for (const tx of transactions) {
+    if (!isLive(tx) || tx.type !== kind) continue;
+    if (!inPeriod(tx.occurredOn, period)) continue;
+
+    const bucket = buckets.get(tx.createdBy) ?? { amount: 0, count: 0 };
+    bucket.amount += tx.amount;
+    bucket.count += 1;
+    buckets.set(tx.createdBy, bucket);
+    total += tx.amount;
+  }
+
+  return Array.from(buckets.entries())
+    .map(([memberId, b]) => ({
+      memberId,
+      amount: b.amount,
+      count: b.count,
+      ratio: total === 0 ? 0 : b.amount / total,
+    }))
+    .sort((a, b) => b.amount - a.amount || (a.memberId < b.memberId ? -1 : 1));
+}
+
 export interface TrendPoint {
   month: string;
   income: number;

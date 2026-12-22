@@ -11,6 +11,7 @@ import { formatCents } from '../domain/money';
 import {
   buildPieSlices,
   byCategoryInPeriod,
+  byMemberInPeriod,
   convertPeriod,
   kindSummaryInPeriod,
   periodLabel,
@@ -20,7 +21,7 @@ import {
   type LinePoint,
   type Period,
 } from '../domain/stats';
-import type { Category, Transaction } from '../domain/types';
+import type { Category, MemberProfile, Transaction } from '../domain/types';
 
 const KIND_OPTIONS: { key: 'expense' | 'income'; label: string }[] = [
   { key: 'expense', label: '支出' },
@@ -56,12 +57,13 @@ function currentPeriod(kind: ChartPeriodKind): Period {
  * 饼图看比例关系，折线看时间走势，排行榜看具体金额，三者互补。
  */
 export function StatsScreen(): React.JSX.Element {
-  const { repos, ledgerUuid, refreshTick } = useApp();
+  const { repos, ledgerUuid, member, refreshTick } = useApp();
 
   const [kind, setKind] = useState<'expense' | 'income'>('expense');
   const [period, setPeriod] = useState<Period>(() => currentPeriod('month'));
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [profiles, setProfiles] = useState<MemberProfile[]>([]);
   /** 当前下钻查看的主分类；null 表示未展开 */
   const [drillUuid, setDrillUuid] = useState<string | null>(null);
   /** 饼图 / 折线图切换 */
@@ -71,6 +73,7 @@ export function StatsScreen(): React.JSX.Element {
     if (repos === null || ledgerUuid === null) return;
     setTransactions(repos.listTransactions(ledgerUuid));
     setCategories(repos.listCategories(ledgerUuid));
+    setProfiles(repos.listMemberProfiles());
   }, [repos, ledgerUuid, refreshTick]);
 
   // 切换周期或类型后，原下钻的分类可能已无数据，收起以免显示空面板
@@ -134,6 +137,18 @@ export function StatsScreen(): React.JSX.Element {
     () => (drillUuid === null ? [] : bySubCategoryInPeriod(transactions, drillUuid, period)),
     [transactions, drillUuid, period],
   );
+
+  const memberStats = useMemo(
+    () => byMemberInPeriod(transactions, kind, period),
+    [transactions, kind, period],
+  );
+
+  /** 成员名：本机优先用本地记录（改名立刻生效），否则查同步来的资料 */
+  const memberNames = useMemo(() => {
+    const map = new Map(profiles.map((p) => [p.memberId, p.nickname]));
+    if (member !== null) map.set(member.id, member.nickname);
+    return map;
+  }, [profiles, member]);
   const drillCategory = useMemo(
     () => (drillUuid === null ? null : (categoryMap.get(drillUuid) ?? null)),
     [drillUuid, categoryMap],
@@ -294,6 +309,44 @@ export function StatsScreen(): React.JSX.Element {
               );
             })}
           </View>
+
+          {/* 成员对比：只有多人记账时才显示，单人时是纯噪音 */}
+          {memberStats.length > 1 && (
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>
+                谁记的{kind === 'expense' ? '支出' : '收入'}多
+              </Text>
+              {memberStats.map((stat) => {
+                const name = memberNames.get(stat.memberId);
+                return (
+                  <View key={stat.memberId} style={styles.statRow}>
+                    <Text style={styles.statEmoji}>👤</Text>
+                    <View style={styles.statBody}>
+                      <View style={styles.statHeader}>
+                        <Text style={styles.statName} numberOfLines={1}>
+                          {name ?? `成员 ${stat.memberId.slice(0, 8)}`}
+                        </Text>
+                        <Text style={styles.statPercent}>{(stat.ratio * 100).toFixed(1)}%</Text>
+                        <Text style={styles.statAmount}>{formatCents(stat.amount)}</Text>
+                      </View>
+                      <View style={styles.barTrack}>
+                        <View
+                          style={[
+                            styles.barFill,
+                            { width: `${Math.max(2, Math.round(stat.ratio * 100))}%`, backgroundColor: accent },
+                          ]}
+                        />
+                      </View>
+                      <Text style={styles.statMeta}>
+                        {stat.count} 笔
+                        {name === undefined ? ' · 对方手机升级并同步后显示昵称' : ''}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          )}
 
           {/* 下钻面板：主分类下的子标签明细 */}
           {drillCategory !== null && drillStats.length > 0 && (

@@ -10,6 +10,7 @@ import {
   todayString,
 } from '../src/domain/date';
 import {
+  byMemberInPeriod,
   byCategoryInPeriod,
   buildPieSlices,
   convertPeriod,
@@ -692,5 +693,91 @@ describe('饼图切片：buildPieSlices', () => {
     );
     // 占比 0 会被并入尾巴；只有一个尾巴时直接保留，但界面会按 ratio>0 过滤掉
     expect(slices.filter((s) => s.ratio > 0)).toHaveLength(1);
+  });
+});
+
+describe('成员对比：byMemberInPeriod', () => {
+  const mk = (
+    createdBy: string,
+    amount: number,
+    occurredOn: string,
+    type: 'expense' | 'income' = 'expense',
+  ): Transaction =>
+    ({
+      uuid: `${createdBy}-${occurredOn}-${amount}`,
+      updatedAt: 1000,
+      deletedAt: null,
+      ledgerUuid: 'l1',
+      accountUuid: 'a1',
+      toAccountUuid: null,
+      categoryUuid: 'c1',
+      subCategoryUuid: null,
+      type,
+      amount,
+      occurredOn,
+      note: '',
+      createdBy,
+      updatedBy: createdBy,
+      createdAt: 1000,
+    }) as Transaction;
+
+  it('按成员聚合，金额降序，占比正确', () => {
+    const txs = [
+      mk('m1', 6000, '2026-12-01'),
+      mk('m2', 4000, '2026-12-02'),
+    ];
+    const stats = byMemberInPeriod(txs, 'expense', { kind: 'month', value: '2026-12' });
+    expect(stats.map((s) => s.memberId)).toEqual(['m1', 'm2']);
+    expect(stats[0]!.amount).toBe(6000);
+    expect(stats[0]!.ratio).toBeCloseTo(0.6);
+    expect(stats[1]!.ratio).toBeCloseTo(0.4);
+  });
+
+  it('同一成员多笔合并成一条', () => {
+    const txs = [mk('m1', 1000, '2026-12-01'), mk('m1', 2000, '2026-12-05')];
+    const stats = byMemberInPeriod(txs, 'expense', { kind: 'month', value: '2026-12' });
+    expect(stats).toHaveLength(1);
+    expect(stats[0]!.amount).toBe(3000);
+    expect(stats[0]!.count).toBe(2);
+  });
+
+  it('与同页分类占比同一口径：只算指定类型', () => {
+    const txs = [mk('m1', 6000, '2026-12-01'), mk('m1', 9999, '2026-12-01', 'income')];
+    const expense = byMemberInPeriod(txs, 'expense', { kind: 'month', value: '2026-12' });
+    expect(expense[0]!.amount).toBe(6000);
+  });
+
+  it('与同页口径一致：转账不计入', () => {
+    const txs = [
+      mk('m1', 1000, '2026-12-01'),
+      { ...mk('m1', 5000, '2026-12-01'), type: 'transfer' } as Transaction,
+    ];
+    const stats = byMemberInPeriod(txs, 'expense', { kind: 'month', value: '2026-12' });
+    expect(stats[0]!.amount).toBe(1000);
+  });
+
+  it('已删除的不计入', () => {
+    const txs = [
+      mk('m1', 1000, '2026-12-01'),
+      { ...mk('m1', 5000, '2026-12-01'), deletedAt: 2000 } as Transaction,
+    ];
+    const stats = byMemberInPeriod(txs, 'expense', { kind: 'month', value: '2026-12' });
+    expect(stats[0]!.amount).toBe(1000);
+  });
+
+  it('周期外的记录不计入（周视图只算 7 天）', () => {
+    const txs = [mk('m1', 1000, '2026-12-08'), mk('m1', 9000, '2026-12-20')];
+    const stats = byMemberInPeriod(txs, 'expense', { kind: 'week', value: '2026-12-08' });
+    expect(stats[0]!.amount).toBe(1000);
+  });
+
+  it('没有记录时返回空数组', () => {
+    expect(byMemberInPeriod([], 'expense', { kind: 'month', value: '2026-12' })).toEqual([]);
+  });
+
+  it('金额相同的成员按 ID 排序，结果稳定（否则每次渲染顺序会跳）', () => {
+    const txs = [mk('m-b', 1000, '2026-12-01'), mk('m-a', 1000, '2026-12-01')];
+    const stats = byMemberInPeriod(txs, 'expense', { kind: 'month', value: '2026-12' });
+    expect(stats.map((s) => s.memberId)).toEqual(['m-a', 'm-b']);
   });
 });
