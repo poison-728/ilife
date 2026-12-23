@@ -51,6 +51,7 @@ export function ManageScreen(): React.JSX.Element {
     createFamilyLedger,
     updateMyNickname,
     switchMember,
+    removeMember,
   } = useApp();
   const { credentialsLoaded, credentials, status } = useSync();
   const [managingSubs, setManagingSubs] = useState(false);
@@ -173,6 +174,48 @@ export function ManageScreen(): React.JSX.Element {
             Alert.alert(
               '已切换成员',
               `当前身份：${switched.nickname}。\n建议到「云同步」点一次「立即同步」，让这台手机和云端数据保持一致。`,
+              [
+                { text: '稍后', style: 'cancel' },
+                { text: '去云同步', onPress: () => setManagingSync(true) },
+              ],
+            );
+          },
+        },
+      ],
+    );
+  };
+
+  const confirmRemoveMember = (candidate: MemberIdentityCandidate) => {
+    if (status === 'syncing' || member === null) return;
+    if (candidate.memberId === member.id) {
+      Alert.alert(
+        '先切换到要保留的成员',
+        '不能清理当前正在使用的成员。请先点要保留的旧成员右侧的「切换」，再回来清理这个临时成员。',
+      );
+      return;
+    }
+    const ledgerPart =
+      candidate.personalLedgerName !== null
+        ? `及其名下个人账本「${candidate.personalLedgerName}」里的账目、账户、预算和目标`
+        : '的成员资料';
+    Alert.alert(
+      '清理临时成员？',
+      `将清理「${candidate.nickname}」（ID ${candidate.memberId.slice(0, 8)}）${ledgerPart}。\n\n不会删除家庭账本，也不会改动其他成员记的账；如果这个成员在家庭账本记过账，账目仍会保留。清理后其他设备同步时也会移除对应资料，不能撤销。`,
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '确认清理',
+          style: 'destructive',
+          onPress: () => {
+            const removed = removeMember(candidate.memberId);
+            if (!removed) {
+              Alert.alert('清理失败', '没有找到可清理的成员数据，或当前不能清理这个成员，请刷新后再试。');
+              return;
+            }
+            setPickingLedger(false);
+            Alert.alert(
+              '已清理临时成员',
+              `「${candidate.nickname}」的成员资料${candidate.personalLedgerName !== null ? '和个人账本' : ''}已移除。\n建议到「云同步」点一次「立即同步」，把这个清理操作同步到其他设备。`,
               [
                 { text: '稍后', style: 'cancel' },
                 { text: '去云同步', onPress: () => setManagingSync(true) },
@@ -544,7 +587,7 @@ export function ManageScreen(): React.JSX.Element {
           <View style={styles.entryBody}>
             <Text style={styles.entryText}>切换成员身份</Text>
             <Text style={styles.entrySub}>
-              找回同步过的旧成员
+              找回同步过的旧成员 · 清理误建的临时成员
               {memberCandidates.length > 0 ? ` · 可切换 ${memberCandidates.length} 位` : ''}
             </Text>
           </View>
@@ -562,35 +605,51 @@ export function ManageScreen(): React.JSX.Element {
             {memberCandidates.map((candidate) => {
               const disabled = status === 'syncing' || member === null;
               return (
-                <Pressable
+                <View
                   key={candidate.memberId}
                   style={[styles.memberCandidate, disabled && styles.memberCandidateDisabled]}
-                  onPress={() => confirmSwitchMember(candidate)}
-                  disabled={disabled}
-                  accessibilityRole="button"
-                  accessibilityLabel={`切换为 ${candidate.nickname}`}
                 >
-                  <Text style={styles.memberCandidateAvatar}>{candidate.avatar}</Text>
-                  <View style={styles.memberCandidateBody}>
-                    <Text style={styles.memberCandidateName} numberOfLines={1}>
-                      {candidate.nickname}
-                    </Text>
-                    <Text style={styles.memberCandidateSub} numberOfLines={1}>
-                      ID {candidate.memberId.slice(0, 8)}
-                      {candidate.personalLedgerName !== null
-                        ? ` · 个人账本「${candidate.personalLedgerName}」`
-                        : ' · 暂无个人账本'}
-                      {!candidate.known ? ' · 昵称待同步' : ''}
-                    </Text>
-                  </View>
-                  <Text style={styles.memberCandidateArrow}>切换 ›</Text>
-                </Pressable>
+                  <Pressable
+                    style={styles.memberCandidateMain}
+                    onPress={() => confirmSwitchMember(candidate)}
+                    disabled={disabled}
+                    accessibilityRole="button"
+                    accessibilityLabel={`切换为 ${candidate.nickname}`}
+                  >
+                    <Text style={styles.memberCandidateAvatar}>{candidate.avatar}</Text>
+                    <View style={styles.memberCandidateBody}>
+                      <Text style={styles.memberCandidateName} numberOfLines={1}>
+                        {candidate.nickname}
+                      </Text>
+                      <Text style={styles.memberCandidateSub} numberOfLines={1}>
+                        ID {candidate.memberId.slice(0, 8)}
+                        {candidate.personalLedgerName !== null
+                          ? ` · 个人账本「${candidate.personalLedgerName}」`
+                          : ' · 暂无个人账本'}
+                        {!candidate.known ? ' · 昵称待同步' : ''}
+                      </Text>
+                    </View>
+                    <Text style={styles.memberCandidateArrow}>切换 ›</Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.memberCleanupButton}
+                    onPress={() => confirmRemoveMember(candidate)}
+                    disabled={disabled}
+                    accessibilityRole="button"
+                    accessibilityLabel={`清理临时成员 ${candidate.nickname} 的资料和个人账本`}
+                  >
+                    <Text style={styles.memberCleanupText}>清理临时成员</Text>
+                  </Pressable>
+                </View>
               );
             })}
 
             {status === 'syncing' && memberCandidates.length > 0 && (
               <Text style={styles.memberSwitchNote}>正在同步，完成后再切换。</Text>
             )}
+            <Text style={styles.memberSwitchNote}>
+              误建了临时成员？当前使用的成员不能清理：先在下面切换到要保留的成员，再回来点临时成员行的「清理临时成员」。只会清理它的成员资料和个人账本，不动家庭账本；操作会通过同步告知其他设备。
+            </Text>
             {memberCandidates.length > 0 && (
               <Text style={styles.memberSwitchNote}>
                 切回旧成员后，建议到「云同步」点一次「立即同步」；之后新记的账会归到该成员名下。
@@ -677,9 +736,6 @@ const styles = StyleSheet.create({
   memberSwitchHint: { fontSize: FONT_SIZE.xs, color: COLORS.textSecondary, lineHeight: 18 },
   memberSwitchNote: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, lineHeight: 18, marginTop: SPACING.xs },
   memberCandidate: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: MIN_TOUCH_SIZE,
     marginTop: SPACING.xs,
     paddingHorizontal: SPACING.sm,
     paddingVertical: SPACING.xs,
@@ -689,6 +745,11 @@ const styles = StyleSheet.create({
     borderColor: COLORS.borderSubtle,
   },
   memberCandidateDisabled: { opacity: 0.5 },
+  memberCandidateMain: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: MIN_TOUCH_SIZE,
+  },
   memberCandidateAvatar: { fontSize: 22, marginRight: SPACING.sm },
   memberCandidateBody: { flex: 1 },
   memberCandidateName: { fontSize: FONT_SIZE.sm, fontWeight: '500', color: COLORS.text },
@@ -699,6 +760,13 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     marginLeft: SPACING.xs,
   },
+  memberCleanupButton: {
+    alignSelf: 'flex-end',
+    justifyContent: 'center',
+    minHeight: MIN_TOUCH_SIZE,
+    paddingHorizontal: SPACING.xs,
+  },
+  memberCleanupText: { fontSize: FONT_SIZE.xs, color: COLORS.expense, fontWeight: '500' },
 
   ledgerName: { fontSize: FONT_SIZE.lg, color: COLORS.text },
   ledgerSub: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: 2 },

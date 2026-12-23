@@ -14,7 +14,15 @@ import {
 } from '../src/sync/changeFile';
 import { ENTITY_TYPES } from '../src/sync/types';
 import { buildTransactionCsvRows, type CsvLookups } from '../src/domain/export';
-import type { Ledger, MemberProfile, Transaction } from '../src/domain/types';
+import type {
+  Account,
+  Budget,
+  Category,
+  Goal,
+  Ledger,
+  MemberProfile,
+  Transaction,
+} from '../src/domain/types';
 
 const nodeRequire = createRequire(import.meta.url);
 const { DatabaseSync } = nodeRequire('node:sqlite') as typeof import('node:sqlite');
@@ -576,5 +584,217 @@ describe('找回旧成员：切换本机成员身份', () => {
     expect(repo.getMe()).toMatchObject({ id: MEMBER_TEMP, nickname: '临时新成员' });
     expect(repo.getMemberProfile(MEMBER_B)?.nickname).toBe('旧成员');
     expect(repo.listSwitchableMembers().some((item) => item.memberId === MEMBER_B)).toBe(true);
+  });
+
+  function account(uuid: string, ledgerUuid: string, updatedAt = NOW): Account {
+    return {
+      uuid,
+      updatedAt,
+      deletedAt: null,
+      ledgerUuid,
+      name: `账户 ${uuid}`,
+      type: 'cash',
+      initialBalance: 0,
+      sortOrder: 0,
+    };
+  }
+
+  function category(uuid: string, ledgerUuid: string, updatedAt = NOW): Category {
+    return {
+      uuid,
+      updatedAt,
+      deletedAt: null,
+      ledgerUuid,
+      parentUuid: null,
+      name: `分类 ${uuid}`,
+      kind: 'expense',
+      icon: '📌',
+      color: '#888888',
+      sortOrder: 0,
+    };
+  }
+
+  function transaction(
+    uuid: string,
+    ledgerUuid: string,
+    accountUuid: string,
+    createdBy: string,
+    updatedAt = NOW,
+  ): Transaction {
+    return {
+      uuid,
+      updatedAt,
+      deletedAt: null,
+      ledgerUuid,
+      accountUuid,
+      toAccountUuid: null,
+      categoryUuid: null,
+      subCategoryUuid: null,
+      type: 'expense',
+      amount: 123,
+      occurredOn: '2026-12-22',
+      note: `账目 ${uuid}`,
+      createdBy,
+      updatedBy: createdBy,
+      createdAt: NOW,
+      paidByMemberId: null,
+      splitShares: null,
+    };
+  }
+
+  /** 给临时成员的个人账本放齐每一类同步数据，并在家庭/旧成员账本里放对照数据 */
+  function fillLedgers(repo: Repositories): void {
+    repo.saveAccount(account('temp-account', 'ledger-temp', NOW + 1));
+    repo.saveCategory(category('temp-category', 'ledger-temp', NOW + 2));
+    repo.saveTransaction(transaction('temp-tx', 'ledger-temp', 'temp-account', MEMBER_TEMP, NOW + 3));
+    repo.saveGoal({
+      uuid: 'temp-goal',
+      updatedAt: NOW + 4,
+      deletedAt: null,
+      ledgerUuid: 'ledger-temp',
+      name: '临时目标',
+      targetAmount: 10000,
+      currentAmount: 0,
+      deadline: null,
+      status: 'active',
+    });
+    repo.saveBudget({
+      uuid: 'temp-budget',
+      updatedAt: NOW + 5,
+      deletedAt: null,
+      ledgerUuid: 'ledger-temp',
+      dailyAmount: 1000,
+      monthlyAmount: 10000,
+    });
+
+    repo.saveAccount(account('family-account', 'ledger-family'));
+    // 临时成员如果曾在家庭账本记过一笔，这笔家庭账目必须保留。
+    repo.saveTransaction(
+      transaction('family-tx', 'ledger-family', 'family-account', MEMBER_TEMP),
+    );
+    repo.saveAccount(account('old-account', 'ledger-b'));
+    repo.saveTransaction(transaction('old-tx', 'ledger-b', 'old-account', MEMBER_B));
+  }
+
+  it('清理误建的临时成员：资料和整个个人账本软删除，旧成员与家庭账本不动，墓碑可同步', async () => {
+    const { db, repo } = prepare();
+    fillLedgers(repo);
+    repo.switchMyMember(MEMBER_B, NOW + 100);
+    const stamp = NOW + 500;
+
+    expect(repo.removeMemberIdentity(MEMBER_TEMP, stamp)).toBe(true);
+
+    // 当前身份没被换掉，两位旧成员之一仍正常可用。
+    expect(repo.getMe()).toMatchObject({ id: MEMBER_B, nickname: '旧成员' });
+    expect(repo.getMemberProfile(MEMBER_TEMP)).toBeNull();
+    expect(repo.listMemberProfiles().map((item) => item.memberId)).toEqual([MEMBER_B]);
+    expect(repo.listSwitchableMembers()).toEqual([]);
+
+    // 临时账本的每一类数据都从业务查询里消失。
+    expect(repo.listLedgers().map((item) => item.uuid).sort()).toEqual(['ledger-b', 'ledger-family']);
+    expect(repo.listAccounts('ledger-temp')).toEqual([]);
+    expect(repo.listCategories('ledger-temp')).toEqual([]);
+    expect(repo.listTransactions('ledger-temp')).toEqual([]);
+    expect(repo.listGoals('ledger-temp')).toEqual([]);
+    expect(repo.getBudget('ledger-temp')).toBeNull();
+
+    // 对照：旧成员账本与家庭账本（包括临时成员记过的家庭账）不受影响。
+    expect(repo.listAccounts('ledger-b').map((item) => item.uuid)).toEqual(['old-account']);
+    expect(repo.listTransactions('ledger-b').map((item) => item.uuid)).toEqual(['old-tx']);
+    expect(repo.listAccounts('ledger-family').map((item) => item.uuid)).toEqual(['family-account']);
+    expect(repo.listTransactions('ledger-family').map((item) => item.uuid)).toEqual(['family-tx']);
+
+    // 不是物理删除：所有行仍在，墓碑时间严格晚于旧值，且已进入同步存储。
+    const ledRow = db.get<{ deleted_at: number; updated_at: number }>(
+      `SELECT deleted_at, updated_at FROM ledgers WHERE uuid = 'ledger-temp'`,
+    );
+    expect(ledRow).toEqual({ deleted_at: stamp, updated_at: stamp });
+    for (const table of ['accounts', 'categories', 'transactions', 'goals', 'budgets']) {
+      const rows = db.all<{ deleted_at: number | null; updated_at: number }>(
+        `SELECT deleted_at, updated_at FROM ${table} WHERE ledger_uuid = 'ledger-temp'`,
+      );
+      expect(rows.length).toBeGreaterThan(0);
+      for (const row of rows) expect(row.deleted_at).toBe(stamp);
+    }
+    const profileRow = db.get<{ deleted_at: number; updated_at: number }>(
+      `SELECT deleted_at, updated_at FROM member_profiles WHERE member_id = ?`,
+      [MEMBER_TEMP],
+    );
+    expect(profileRow).toEqual({ deleted_at: stamp, updated_at: stamp });
+
+    const store = new SqliteSyncStore(db);
+    const ledgers = await store.readAll('ledgers');
+    expect(ledgers.find((item) => item.uuid === 'ledger-temp')?.deletedAt).toBe(stamp);
+    const profiles = await store.readAll('memberProfiles');
+    expect(profiles.find((item) => item.uuid === MEMBER_TEMP)?.deletedAt).toBe(stamp);
+    const transactions = await store.readAll('transactions');
+    expect(transactions.find((item) => item.uuid === 'temp-tx')?.deletedAt).toBe(stamp);
+    expect(transactions.find((item) => item.uuid === 'family-tx')?.deletedAt).toBeNull();
+  });
+
+  it('墓碑时间晚于待清理数据的最大 updatedAt，避免同步 LWW 把旧数据拉回来', () => {
+    const { db, repo } = prepare();
+    repo.saveAccount(account('future-account', 'ledger-temp', NOW + 9000));
+    repo.switchMyMember(MEMBER_B, NOW + 100);
+
+    expect(repo.removeMemberIdentity(MEMBER_TEMP, NOW + 200)).toBe(true);
+
+    const row = db.get<{ updated_at: number; deleted_at: number }>(
+      `SELECT updated_at, deleted_at FROM ledgers WHERE uuid = 'ledger-temp'`,
+    );
+    expect(row).toEqual({ updated_at: NOW + 9001, deleted_at: NOW + 9001 });
+    const accountRow = db.get<{ updated_at: number; deleted_at: number }>(
+      `SELECT updated_at, deleted_at FROM accounts WHERE uuid = 'future-account'`,
+    );
+    expect(accountRow).toEqual({ updated_at: NOW + 9001, deleted_at: NOW + 9001 });
+  });
+
+  it('当前成员、空 ID、不存在的成员或没有数据的成员都不能清理', () => {
+    const { repo } = prepare();
+
+    expect(repo.removeMemberIdentity('', NOW + 300)).toBe(false);
+    expect(repo.removeMemberIdentity('member-does-not-exist', NOW + 300)).toBe(false);
+    expect(repo.removeMemberIdentity(MEMBER_TEMP, NOW + 300)).toBe(false);
+    expect(repo.getMemberProfile(MEMBER_TEMP)).not.toBeNull();
+    expect(repo.listLedgers().some((item) => item.uuid === 'ledger-temp')).toBe(true);
+
+    expect(repo.removeMemberIdentity(MEMBER_C, NOW + 300)).toBe(false);
+
+    repo.switchMyMember(MEMBER_B, NOW + 400);
+    expect(repo.removeMemberIdentity(MEMBER_B, NOW + 500)).toBe(false);
+    expect(repo.getMe()?.id).toBe(MEMBER_B);
+    expect(repo.getMemberProfile(MEMBER_TEMP)).not.toBeNull();
+  });
+
+  it('只有成员资料、没有个人账本的成员也能清理资料，账本不受影响', () => {
+    const { repo } = prepare();
+    repo.saveMemberProfile(profile(MEMBER_C, '只有资料'));
+    repo.switchMyMember(MEMBER_B, NOW + 100);
+
+    expect(repo.removeMemberIdentity(MEMBER_C, NOW + 300)).toBe(true);
+    expect(repo.getMemberProfile(MEMBER_C)).toBeNull();
+    expect(repo.listLedgers()).toHaveLength(3);
+  });
+
+  it('清理中途数据库报错时整次回滚，不留下只删了一半的数据', () => {
+    const { db, repo } = prepare();
+    fillLedgers(repo);
+    repo.switchMyMember(MEMBER_B, NOW + 100);
+    db.exec(`
+      CREATE TRIGGER fail_member_cleanup
+      BEFORE UPDATE OF deleted_at ON member_profiles
+      WHEN NEW.member_id = '${MEMBER_TEMP}'
+      BEGIN
+        SELECT RAISE(ABORT, 'member cleanup failed');
+      END;
+    `);
+
+    expect(() => repo.removeMemberIdentity(MEMBER_TEMP, NOW + 500)).toThrow('member cleanup failed');
+
+    expect(repo.getMemberProfile(MEMBER_TEMP)).not.toBeNull();
+    expect(repo.listLedgers().some((item) => item.uuid === 'ledger-temp')).toBe(true);
+    expect(repo.listAccounts('ledger-temp').map((item) => item.uuid)).toEqual(['temp-account']);
+    expect(repo.listTransactions('ledger-temp').map((item) => item.uuid)).toEqual(['temp-tx']);
+    expect(repo.getBudget('ledger-temp')).not.toBeNull();
   });
 });

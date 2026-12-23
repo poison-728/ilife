@@ -110,7 +110,7 @@ export function SyncSettingsScreen({ onClose }: { onClose: () => void }): React.
         text:
           result.action === Share.dismissedAction
             ? '已取消分享，没有发送任何内容'
-            : '已打开系统分享面板，请只发给共同记账的对象',
+            : '已打开系统分享面板，请只发给对方',
       });
     } catch (e) {
       setFeedback({ ok: false, text: `分享失败：${e instanceof Error ? e.message : String(e)}` });
@@ -123,7 +123,7 @@ export function SyncSettingsScreen({ onClose }: { onClose: () => void }): React.
     if (credentials === null || busy) return;
     Alert.alert(
       '分享同步配置？',
-      '分享文本包含云盘地址、账号和应用密码（明文）。只发给共同记账的对象，不要发到群里、公开保存或交给不信任的人。',
+      '分享文本包含云盘地址、账号和应用密码（明文）。只发给对方，不要发到群里、公开保存或交给不信任的人。',
       [
         { text: '取消', style: 'cancel' },
         {
@@ -268,26 +268,26 @@ export function SyncSettingsScreen({ onClose }: { onClose: () => void }): React.
           </Text>
         </View>
 
-        <Text style={styles.sectionTitle}>分享给对象 / 换新手机</Text>
+        <Text style={styles.sectionTitle}>分享给对方 / 换新手机</Text>
         <View style={styles.card}>
           <Text style={styles.shareIntro}>
-            可以把已保存的云同步配置发给共同记账的对象。对方在云同步页粘贴导入后，无需再手输地址、账号和应用密码。
+            可以把已保存的云同步配置发给对方。对方在云同步页粘贴导入后，无需再手输地址、账号和应用密码。
           </Text>
           {credentials === null ? (
             <Text style={styles.shareUnavailable}>先保存云同步配置，才能生成分享文本。</Text>
           ) : (
             <>
               <Text style={styles.shareWarning}>
-                分享文本包含明文应用密码，只发给共同记账的对象，不要公开发布。
+                分享文本包含明文应用密码，只发给对方，不要公开发布。
               </Text>
               <Pressable
                 style={[styles.button, styles.buttonGhost, busy && styles.buttonDisabled]}
                 onPress={handleSharePress}
                 disabled={busy}
                 accessibilityRole="button"
-                accessibilityLabel="分享当前保存的云同步配置给共同记账的对象"
+                accessibilityLabel="分享当前保存的云同步配置给对方"
               >
-                <Text style={styles.buttonGhostText}>{busy ? '处理中…' : '分享同步配置给对象'}</Text>
+                <Text style={styles.buttonGhostText}>{busy ? '处理中…' : '分享同步配置给对方'}</Text>
               </Pressable>
             </>
           )}

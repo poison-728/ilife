@@ -36,7 +36,7 @@ function cleanCredentials(credentials: WebDavCredentials): WebDavCredentials | n
 
 /**
  * 把已保存的同步配置编成一段可通过系统分享发送的文本。
- * 文本中含明文应用密码，调用方必须先向用户确认接收对象。
+   * 文本中含明文应用密码，调用方必须先向用户确认接收人。
  */
 export function serializeSyncShare(credentials: WebDavCredentials): string {
   const clean = cleanCredentials(credentials);
@@ -49,7 +49,7 @@ export function serializeSyncShare(credentials: WebDavCredentials): string {
     encodeURIComponent(clean.password),
   ].join('|');
   return [
-    'ilife 家庭账本 · 云同步配置（含应用密码明文，仅发给共同记账的对象，请勿公开）',
+    'ilife 家庭账本 · 云同步配置（含应用密码明文，仅发给对方，请勿公开）',
     '请在另一台手机的「我的 → 云同步 → 从分享文本导入」里粘贴下面这一行：',
     `${SYNC_SHARE_PREFIX}${payload}`,
   ].join('\n');

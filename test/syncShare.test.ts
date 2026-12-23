@@ -17,6 +17,7 @@ describe('云同步配置分享文本', () => {
   it('序列化后能从整段文本里原样解析出三项凭证', () => {
     const text = serializeSyncShare(credentials);
     expect(text).toContain('应用密码明文');
+    expect(text).toContain('给对方');
     expect(text).toContain(SYNC_SHARE_PREFIX);
     expect(parseSyncShare(text)).toEqual({ ok: true, credentials });
   });

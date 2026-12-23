@@ -47,6 +47,12 @@ export interface AppState {
    */
   switchMember: (memberId: string) => Member | null;
   /**
+   * 清理误建的临时成员：软删除其成员资料、个人账本及账本内的数据。
+   * 当前成员不能清理；家庭账本和其他成员的数据不受影响。
+   * @returns 是否真的清理了数据
+   */
+  removeMember: (memberId: string) => boolean;
+  /**
    * 创建家庭账本并切过去。
    *
    * 已有家庭账本时不会创建第二个（两人各记各的比没有更糟），而是直接切到已有的那个。
@@ -196,6 +202,34 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     [repos, driver, notifyChanged],
   );
 
+  const removeMember = useCallback(
+    (memberId: string): boolean => {
+      if (repos === null || member === null || memberId === member.id) return false;
+      if (!repos.removeMemberIdentity(memberId, Date.now())) return false;
+
+      const ledgers = repos.listLedgers();
+      // 当前正在看的刚好是被清理的个人账本时，落回自己的个人账本，
+      // 没有就回家庭账本，避免页面停在一个已经不存在（墓碑）的账本上。
+      if (ledgerUuid === null || !ledgers.some((ledger) => ledger.uuid === ledgerUuid)) {
+        const fallback =
+          ledgers.find(
+            (item) => item.type === 'personal' && item.ownerMemberId === member.id,
+          ) ??
+          findFamilyLedger(ledgers) ??
+          ledgers[0];
+        if (fallback !== undefined) {
+          setLedgerUuidState(fallback.uuid);
+          if (driver !== null) new SyncMeta(driver).setCurrentLedgerUuid(fallback.uuid);
+        } else {
+          setLedgerUuidState(null);
+        }
+      }
+      notifyChanged();
+      return true;
+    },
+    [repos, member, ledgerUuid, driver, notifyChanged],
+  );
+
   const setLedgerUuid = useCallback(
     (uuid: string) => {
       setLedgerUuidState(uuid);
@@ -240,6 +274,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       createMember,
       updateMyNickname,
       switchMember,
+      removeMember,
       createFamilyLedger,
       setLedgerUuid,
       notifyChanged,
@@ -247,7 +282,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     }),
     [
       ready, error, member, ledgerUuid, refreshTick, repos, driver,
-      createMember, updateMyNickname, switchMember, createFamilyLedger, setLedgerUuid, notifyChanged, reload,
+      createMember, updateMyNickname, switchMember, removeMember, createFamilyLedger, setLedgerUuid, notifyChanged, reload,
     ],
   );
 

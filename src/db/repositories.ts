@@ -139,6 +139,77 @@ export class Repositories {
     });
   }
 
+  /**
+   * 清理一个误建的临时成员：软删除其成员资料和名下个人账本。
+   *
+   * 只处理非当前成员；只清理 personal 账本以及账本内的
+   * 账户、分类、交易、目标、预算。家庭账本和其他成员的数据一律不动，
+   * 对方在这个成员名下记过的家庭账目也保留（昵称会回退为成员标识）。
+   * 所有墓碑的 updatedAt 都严格大于旧值，下一次同步会把这些删除带给其他设备。
+   */
+  removeMemberIdentity(memberId: string, now: number): boolean {
+    if (memberId === '') return false;
+
+    return this.db.transaction(() => {
+      const me = this.getMe();
+      if (me !== null && me.id === memberId) return false;
+
+      const profiles = this.db.all<{ uuid: string; updated_at: number }>(
+        `SELECT uuid, updated_at FROM member_profiles
+         WHERE member_id = ? AND deleted_at IS NULL`,
+        [memberId],
+      );
+      const personalLedgers = this.db.all<{ uuid: string; updated_at: number }>(
+        `SELECT uuid, updated_at FROM ledgers
+         WHERE type = 'personal' AND owner_member_id = ? AND deleted_at IS NULL`,
+        [memberId],
+      );
+      if (profiles.length === 0 && personalLedgers.length === 0) return false;
+
+      let stamp = now;
+      for (const row of [...profiles, ...personalLedgers]) {
+        const old = Number(row.updated_at);
+        if (Number.isFinite(old) && old >= stamp) stamp = old + 1;
+      }
+      // 账本本身没改动过，里面的账目/账户却可能比账本和资料更新（例如刚播种）。
+      // 墓碑时间必须严格晚于每一个将被软删除的行，否则 LWW 可能把旧数据留下。
+      for (const ledger of personalLedgers) {
+        for (const table of ['accounts', 'categories', 'transactions', 'goals', 'budgets']) {
+          const maxRow = this.db.get<{ max_updated: number | null }>(
+            `SELECT MAX(updated_at) AS max_updated FROM ${table}
+             WHERE ledger_uuid = ? AND deleted_at IS NULL`,
+            [ledger.uuid],
+          );
+          const old = Number(maxRow?.max_updated ?? 0);
+          if (Number.isFinite(old) && old >= stamp) stamp = old + 1;
+        }
+      }
+
+      // 这些表都通过 ledger_uuid 归属到个人账本；只更新仍未删除的行，
+      // 保留已有墓碑更晚的版本，避免误把对端刚记下的账复活。
+      for (const ledger of personalLedgers) {
+        for (const table of ['accounts', 'categories', 'transactions', 'goals', 'budgets']) {
+          this.db.run(
+            `UPDATE ${table} SET deleted_at = ?, updated_at = ?
+             WHERE ledger_uuid = ? AND deleted_at IS NULL`,
+            [stamp, stamp, ledger.uuid],
+          );
+        }
+        this.db.run(
+          `UPDATE ledgers SET deleted_at = ?, updated_at = ?
+           WHERE uuid = ? AND deleted_at IS NULL`,
+          [stamp, stamp, ledger.uuid],
+        );
+      }
+      this.db.run(
+        `UPDATE member_profiles SET deleted_at = ?, updated_at = ?
+         WHERE member_id = ? AND deleted_at IS NULL`,
+        [stamp, stamp, memberId],
+      );
+      return true;
+    });
+  }
+
   // ── 成员资料（可同步）──────────────────────────────────────────
 
   /** 全部成员资料（含对端同步过来的），用于把成员 ID 换成名字 */
