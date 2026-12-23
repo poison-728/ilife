@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Alert,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -11,6 +13,7 @@ import {
 import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
 import { useSync } from '../core/sync';
 import { DEFAULT_WEBDAV_URL } from '../sync/credentials';
+import { parseSyncShare, serializeSyncShare, SYNC_SHARE_PREFIX } from '../sync/share';
 
 /** 时间戳 → 本地时间文案 */
 function formatTime(ms: number): string {
@@ -45,6 +48,8 @@ export function SyncSettingsScreen({ onClose }: { onClose: () => void }): React.
   /** 测试连接 / 保存 的即时反馈 */
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState('');
 
   useEffect(() => {
     if (credentials === null) return;
@@ -88,6 +93,68 @@ export function SyncSettingsScreen({ onClose }: { onClose: () => void }): React.
     if (syncing || busy) return;
     setFeedback(null);
     await syncNow();
+  };
+
+  const shareSavedCredentials = async () => {
+    if (credentials === null || busy) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const result = await Share.share(
+        { message: serializeSyncShare(credentials) },
+        { dialogTitle: '分享云同步配置' },
+      );
+      setFeedback({
+        ok: true,
+        text:
+          result.action === Share.dismissedAction
+            ? '已取消分享，没有发送任何内容'
+            : '已打开系统分享面板，请只发给共同记账的对象',
+      });
+    } catch (e) {
+      setFeedback({ ok: false, text: `分享失败：${e instanceof Error ? e.message : String(e)}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSharePress = () => {
+    if (credentials === null || busy) return;
+    Alert.alert(
+      '分享同步配置？',
+      '分享文本包含云盘地址、账号和应用密码（明文）。只发给共同记账的对象，不要发到群里、公开保存或交给不信任的人。',
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '继续分享',
+          onPress: () => {
+            void shareSavedCredentials();
+          },
+        },
+      ],
+    );
+  };
+
+  const handleImport = () => {
+    if (busy) return;
+    const parsed = parseSyncShare(importText);
+    if (!parsed.ok) {
+      setFeedback({ ok: false, text: parsed.error });
+      return;
+    }
+    setBaseUrl(parsed.credentials.baseUrl);
+    setUsername(parsed.credentials.username);
+    setPassword(parsed.credentials.password);
+    // 导入成功后就地清掉粘贴框里的明文，配置只保留在待保存的表单中。
+    setImportText('');
+    setImportOpen(false);
+    setFeedback({ ok: true, text: '已识别并填入配置。请核对后点「测试连接」或「保存并同步」。' });
+  };
+
+  const handleToggleImport = () => {
+    if (busy) return;
+    if (importOpen) setImportText('');
+    setImportOpen(!importOpen);
   };
 
   const handleClear = async () => {
@@ -191,6 +258,73 @@ export function SyncSettingsScreen({ onClose }: { onClose: () => void }): React.
             应用密码生成路径：坚果云 → 账户信息 → 安全选项 → 第三方应用管理 → 添加应用密码。
             密码只显示一次，请当场复制。凭证只存在本机的加密存储里，不会写进数据库。
           </Text>
+        </View>
+
+        <Text style={styles.sectionTitle}>分享给对象 / 换新手机</Text>
+        <View style={styles.card}>
+          <Text style={styles.shareIntro}>
+            可以把已保存的云同步配置发给共同记账的对象。对方在云同步页粘贴导入后，无需再手输地址、账号和应用密码。
+          </Text>
+          {credentials === null ? (
+            <Text style={styles.shareUnavailable}>先保存云同步配置，才能生成分享文本。</Text>
+          ) : (
+            <>
+              <Text style={styles.shareWarning}>
+                分享文本包含明文应用密码，只发给共同记账的对象，不要公开发布。
+              </Text>
+              <Pressable
+                style={[styles.button, styles.buttonGhost, busy && styles.buttonDisabled]}
+                onPress={handleSharePress}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel="分享当前保存的云同步配置给共同记账的对象"
+              >
+                <Text style={styles.buttonGhostText}>{busy ? '处理中…' : '分享同步配置给对象'}</Text>
+              </Pressable>
+            </>
+          )}
+
+          <Pressable
+            style={[styles.importToggle, busy && styles.buttonDisabled]}
+            onPress={handleToggleImport}
+            disabled={busy}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: importOpen }}
+          >
+            <Text style={styles.importToggleText}>{importOpen ? '收起导入框' : '从分享文本导入'}</Text>
+          </Pressable>
+
+          {importOpen && (
+            <View style={styles.importPanel}>
+              <Text style={styles.importHint}>
+                粘贴对方分享的整段内容。识别后只会填入上方表单，不会自动保存；核对后再点「保存并同步」。
+              </Text>
+              <TextInput
+                style={styles.importInput}
+                value={importText}
+                onChangeText={setImportText}
+                placeholder={`粘贴包含 ${SYNC_SHARE_PREFIX} 的分享文本`}
+                placeholderTextColor={COLORS.textTertiary}
+                multiline
+                textAlignVertical="top"
+                autoCapitalize="none"
+                autoCorrect={false}
+                maxLength={5000}
+                accessibilityLabel="粘贴云同步配置分享文本"
+              />
+              <Pressable
+                style={[
+                  styles.button,
+                  (importText.trim() === '' || busy) && styles.buttonDisabled,
+                ]}
+                onPress={handleImport}
+                disabled={importText.trim() === '' || busy}
+                accessibilityRole="button"
+              >
+                <Text style={styles.buttonText}>识别并填入</Text>
+              </Pressable>
+            </View>
+          )}
         </View>
 
         {feedback !== null && (
@@ -303,6 +437,49 @@ const styles = StyleSheet.create({
     color: COLORS.text,
   },
   hint: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: SPACING.sm, lineHeight: 18 },
+
+  shareIntro: { fontSize: FONT_SIZE.sm, color: COLORS.textSecondary, lineHeight: 21 },
+  shareWarning: {
+    fontSize: FONT_SIZE.xs,
+    color: COLORS.danger,
+    lineHeight: 18,
+    marginTop: SPACING.sm,
+    marginBottom: SPACING.sm,
+  },
+  shareUnavailable: {
+    fontSize: FONT_SIZE.xs,
+    color: COLORS.textTertiary,
+    lineHeight: 18,
+    marginTop: SPACING.sm,
+    marginBottom: SPACING.xs,
+  },
+  importToggle: {
+    minHeight: MIN_TOUCH_SIZE,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: SPACING.xs,
+  },
+  importToggleText: { fontSize: FONT_SIZE.sm, color: COLORS.accentDark, fontWeight: '500' },
+  importPanel: { marginTop: SPACING.xs },
+  importHint: {
+    fontSize: FONT_SIZE.xs,
+    color: COLORS.textTertiary,
+    lineHeight: 18,
+    marginBottom: SPACING.sm,
+  },
+  importInput: {
+    backgroundColor: COLORS.bgAlt,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+    minHeight: 112,
+    maxHeight: 220,
+    fontSize: FONT_SIZE.sm,
+    color: COLORS.text,
+    lineHeight: 20,
+    textAlignVertical: 'top',
+    marginBottom: SPACING.sm,
+  },
 
   button: {
     height: MIN_TOUCH_SIZE + 4,
