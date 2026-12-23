@@ -13,7 +13,11 @@ import type { SqliteDriver, SqlParam } from './driver';
 import { SPECS } from './mappers';
 import type { Member, MemberProfile } from '../domain/types';
 import type { Account, Budget, Category, Goal, Ledger, Transaction } from '../domain/types';
-import { normalizeMemberNickname } from '../domain/members';
+import {
+  memberIdentityCandidates,
+  normalizeMemberNickname,
+  type MemberIdentityCandidate,
+} from '../domain/members';
 import {
   buildFamilySplitAccount,
   derivePersonalSplitEntry,
@@ -88,6 +92,49 @@ export class Repositories {
         nickname: normalized,
         avatar: oldProfile?.avatar || me.avatar || '🙂',
       });
+      return nextMember;
+    });
+  }
+
+  /**
+   * 本机可以切换到的已有成员：云同步拉回来的成员资料，或旧账本归属人。
+   *
+   * 当前正在使用的成员排除在外。这里只读，不会创建新账号或修改数据。
+   */
+  listSwitchableMembers(): MemberIdentityCandidate[] {
+    return memberIdentityCandidates(
+      this.listMemberProfiles(),
+      this.listLedgers(),
+      this.getMe(),
+    );
+  }
+
+  /**
+   * 把这台手机当前使用的成员切到已有的另一个成员。
+   *
+   * 只替换本地 members 表中的「当前是谁」，历史账目、成员资料和账本都不动：
+   *   - 目标必须能从本机成员资料或仍存在的个人账本归属里找到；
+   *   - 目标就是当前成员、成员 ID 为空或不存在时返回 null，不写任何数据；
+   *   - 之后新记的账会用目标成员 ID；随时可以再切回来。
+   */
+  switchMyMember(memberId: string, now: number): Member | null {
+    if (memberId === '') return null;
+
+    return this.db.transaction(() => {
+      const me = this.getMe();
+      if (me !== null && me.id === memberId) return null;
+
+      const target = this.listSwitchableMembers().find((item) => item.memberId === memberId);
+      if (target === undefined) return null;
+
+      const nextMember: Member = {
+        id: target.memberId,
+        nickname: target.nickname,
+        avatar: target.avatar,
+        isMe: true,
+        createdAt: now,
+      };
+      this.saveMe(nextMember);
       return nextMember;
     });
   }

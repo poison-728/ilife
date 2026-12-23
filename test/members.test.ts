@@ -4,11 +4,12 @@ import {
   MEMBER_NICKNAME_MAX,
   familyMemberDisplays,
   memberDisplay,
+  memberIdentityCandidates,
   memberShortName,
   normalizeMemberNickname,
 } from '../src/domain/members';
 import { memberContributionsInPeriod } from '../src/domain/stats';
-import type { Member, MemberProfile, Transaction } from '../src/domain/types';
+import type { Ledger, Member, MemberProfile, Transaction } from '../src/domain/types';
 
 const ME: Member = {
   id: 'me-000001',
@@ -183,6 +184,96 @@ describe('账目行记账人：memberShortName', () => {
     expect(memberShortName(ME.id, ME, profiles)).toBe('你');
     expect(memberShortName(PARTNER_ID, ME, profiles)).toBe('小伴');
     expect(memberShortName('unknown-123456', ME, profiles)).toBe('成员 unknown-');
+  });
+});
+
+describe('找回旧成员：memberIdentityCandidates', () => {
+  function ledger(overrides: Partial<Ledger> = {}): Ledger {
+    return {
+      uuid: 'ledger-0001',
+      updatedAt: NOW,
+      deletedAt: null,
+      type: 'personal',
+      ownerMemberId: PARTNER_ID,
+      name: '小伴的账本',
+      currency: 'CNY',
+      ...overrides,
+    };
+  }
+
+  it('排除自己和已删除资料，合并成员资料与个人账本归属并去重', () => {
+    const profiles = [
+      profile(ME.id, '当前成员旧资料'),
+      profile(PARTNER_ID, '小伴', { avatar: '🐻' }),
+      profile('former-0004', '已删除', { deletedAt: NOW }),
+      profile('', '空成员'),
+    ];
+    const ledgers = [
+      ledger({ uuid: 'mine', ownerMemberId: ME.id, name: '我的账本' }),
+      ledger({ uuid: 'partner-first', ownerMemberId: PARTNER_ID, name: '小伴的账本' }),
+      ledger({ uuid: 'partner-second', ownerMemberId: PARTNER_ID, name: '小伴的副账本' }),
+      ledger({ uuid: 'legacy', ownerMemberId: 'legacy-0005', name: '旧成员账本' }),
+      ledger({ uuid: 'family', type: 'family', ownerMemberId: null, name: '家庭账本' }),
+      ledger({
+        uuid: 'deleted',
+        ownerMemberId: 'gone-0006',
+        name: '已删除账本',
+        deletedAt: NOW,
+      }),
+    ];
+
+    const candidates = memberIdentityCandidates(profiles, ledgers, ME);
+
+    expect(candidates.map((item) => item.memberId)).toEqual([PARTNER_ID, 'legacy-0005']);
+    expect(candidates[0]).toEqual({
+      memberId: PARTNER_ID,
+      nickname: '小伴',
+      avatar: '🐻',
+      isSelf: false,
+      known: true,
+      personalLedgerName: '小伴的账本',
+    });
+    // 资料缺失（例如旧客户端只同步过账本）仍能找回，昵称回退 ID 前 8 位
+    expect(candidates[1]).toEqual({
+      memberId: 'legacy-0005',
+      nickname: '成员 legacy-0',
+      avatar: '👤',
+      isSelf: false,
+      known: false,
+      personalLedgerName: '旧成员账本',
+    });
+  });
+
+  it('成员资料存在但没有个人账本时仍可切换，账本名返回 null', () => {
+    const candidates = memberIdentityCandidates(
+      [profile(PARTNER_ID, '小伴')],
+      [ledger({ ownerMemberId: null })],
+      ME,
+    );
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]).toMatchObject({
+      memberId: PARTNER_ID,
+      nickname: '小伴',
+      personalLedgerName: null,
+    });
+  });
+
+  it('只有当前成员、没有资料或账本时返回空列表', () => {
+    expect(memberIdentityCandidates([], [], ME)).toEqual([]);
+    expect(memberIdentityCandidates([profile(ME.id, '我')], [], ME)).toEqual([]);
+  });
+
+  it('没有当前成员时仍列出已有资料；不修改输入列表', () => {
+    const profiles = [profile(PARTNER_ID, '小伴')];
+    const ledgers = [ledger()];
+    const beforeProfiles = profiles.map((item) => item.uuid);
+    const beforeLedgers = ledgers.map((item) => item.uuid);
+
+    expect(memberIdentityCandidates(profiles, ledgers, null).map((item) => item.memberId)).toEqual([
+      PARTNER_ID,
+    ]);
+    expect(profiles.map((item) => item.uuid)).toEqual(beforeProfiles);
+    expect(ledgers.map((item) => item.uuid)).toEqual(beforeLedgers);
   });
 });
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { useApp } from '../core/context';
 import { useSync } from '../core/sync';
@@ -15,7 +15,9 @@ import {
 import {
   MEMBER_NICKNAME_MAX,
   familyMemberDisplays,
+  memberIdentityCandidates,
   normalizeMemberNickname,
+  type MemberIdentityCandidate,
 } from '../domain/members';
 import { formatCents } from '../domain/money';
 import type {
@@ -48,6 +50,7 @@ export function ManageScreen(): React.JSX.Element {
     setLedgerUuid,
     createFamilyLedger,
     updateMyNickname,
+    switchMember,
   } = useApp();
   const { credentialsLoaded, credentials, status } = useSync();
   const [managingSubs, setManagingSubs] = useState(false);
@@ -64,6 +67,7 @@ export function ManageScreen(): React.JSX.Element {
   const [editingNickname, setEditingNickname] = useState(false);
   const [nicknameInput, setNicknameInput] = useState('');
   const [nicknameError, setNicknameError] = useState<string | null>(null);
+  const [choosingMember, setChoosingMember] = useState(false);
 
   const [ledger, setLedger] = useState<Ledger | null>(null);
   const [ledgers, setLedgers] = useState<Ledger[]>([]);
@@ -90,6 +94,7 @@ export function ManageScreen(): React.JSX.Element {
     setEditingNickname(false);
     setNicknameInput('');
     setNicknameError(null);
+    setChoosingMember(false);
   }, [member?.id]);
 
   const worth = netWorth(accounts, transactions);
@@ -97,6 +102,8 @@ export function ManageScreen(): React.JSX.Element {
   const familyLedger = findFamilyLedger(ledgers);
   const familyMembers =
     ledger?.type === 'family' ? familyMemberDisplays(transactions, profiles, member) : [];
+  // 清数据后 members 表是新的；云同步拉回来的成员资料和账本归属仍保存着旧成员 ID
+  const memberCandidates = memberIdentityCandidates(profiles, ledgers, member);
 
   const handleCreateFamily = () => {
     const normalized = normalizeLedgerName(familyName);
@@ -112,6 +119,7 @@ export function ManageScreen(): React.JSX.Element {
   };
 
   const startEditNickname = () => {
+    setChoosingMember(false);
     setNicknameInput(member?.nickname ?? '');
     setNicknameError(null);
     setEditingNickname(true);
@@ -134,6 +142,36 @@ export function ManageScreen(): React.JSX.Element {
     setEditingNickname(false);
     setNicknameInput('');
     setNicknameError(null);
+  };
+
+  const confirmSwitchMember = (candidate: MemberIdentityCandidate) => {
+    if (status === 'syncing' || member === null) return;
+    Alert.alert(
+      '切换成员身份？',
+      `这台手机当前是「${member.nickname}」，将切换为「${candidate.nickname}」。\n\n只改这台手机的当前身份，不会删除或合并任何账目，之后也可以切回。切换后新记的账会记在「${candidate.nickname}」名下。`,
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '切换',
+          onPress: () => {
+            const switched = switchMember(candidate.memberId);
+            if (switched === null) {
+              Alert.alert('切换失败', '找不到这个成员的已有资料，可能数据有变化，请刷新后再试。');
+              return;
+            }
+            setChoosingMember(false);
+            Alert.alert(
+              '已切换成员',
+              `当前身份：${switched.nickname}。\n建议到「云同步」点一次「立即同步」，让这台手机和云端数据保持一致。`,
+              [
+                { text: '稍后', style: 'cancel' },
+                { text: '去云同步', onPress: () => setManagingSync(true) },
+              ],
+            );
+          },
+        },
+      ],
+    );
   };
 
   const syncSummary = !credentialsLoaded
@@ -259,6 +297,74 @@ export function ManageScreen(): React.JSX.Element {
               </Pressable>
             </View>
           </View>
+        )}
+
+        {!editingNickname && (
+          <>
+            <Pressable
+              style={styles.memberSwitchEntry}
+              onPress={() => setChoosingMember((open) => !open)}
+              accessibilityRole="button"
+              accessibilityLabel={choosingMember ? '收起成员身份切换' : '找回旧成员或切换成员身份'}
+            >
+              <View style={styles.memberSwitchEntryBody}>
+                <Text style={styles.memberSwitchEntryText}>切换成员身份</Text>
+                <Text style={styles.memberSwitchEntrySub}>
+                  找回同步过的旧成员，不用新建账号
+                  {memberCandidates.length > 0 ? `（可切换 ${memberCandidates.length} 位）` : ''}
+                </Text>
+              </View>
+              <Text style={styles.memberSwitchArrow}>{choosingMember ? '收起' : '›'}</Text>
+            </Pressable>
+
+            {choosingMember && (
+              <View style={styles.memberSwitchPanel}>
+                <Text style={styles.memberSwitchHint}>
+                  {memberCandidates.length === 0
+                    ? '本机还没有可找回的旧成员。请先到「云同步」用原来的坚果云账号同步一次；如果以前导出过完整备份，也可以到「导出与备份」恢复。不用输入密码登录，也不要为了找回旧身份清除数据。'
+                    : '这里只列出已经同步或恢复到本机的成员。切换只改这台手机的当前身份，不会新建账号或合并账目。'}
+                </Text>
+
+                {memberCandidates.map((candidate) => {
+                  const disabled = status === 'syncing' || member === null;
+                  return (
+                    <Pressable
+                      key={candidate.memberId}
+                      style={[styles.memberCandidate, disabled && styles.memberCandidateDisabled]}
+                      onPress={() => confirmSwitchMember(candidate)}
+                      disabled={disabled}
+                      accessibilityRole="button"
+                      accessibilityLabel={`切换为 ${candidate.nickname}`}
+                    >
+                      <Text style={styles.memberCandidateAvatar}>{candidate.avatar}</Text>
+                      <View style={styles.memberCandidateBody}>
+                        <Text style={styles.memberCandidateName} numberOfLines={1}>
+                          {candidate.nickname}
+                        </Text>
+                        <Text style={styles.memberCandidateSub} numberOfLines={1}>
+                          ID {candidate.memberId.slice(0, 8)}
+                          {candidate.personalLedgerName !== null
+                            ? ` · 个人账本「${candidate.personalLedgerName}」`
+                            : ' · 暂无个人账本'}
+                          {!candidate.known ? ' · 昵称待同步' : ''}
+                        </Text>
+                      </View>
+                      <Text style={styles.memberCandidateArrow}>切换 ›</Text>
+                    </Pressable>
+                  );
+                })}
+
+                {status === 'syncing' && memberCandidates.length > 0 && (
+                  <Text style={styles.memberSwitchNote}>正在同步，完成后再切换。</Text>
+                )}
+                {memberCandidates.length > 0 && (
+                  <Text style={styles.memberSwitchNote}>
+                    切回旧成员后，建议到「云同步」点一次「立即同步」；之后新记的账会归到该成员名下。
+                  </Text>
+                )}
+              </View>
+            )}
+          </>
         )}
       </View>
 
@@ -554,6 +660,52 @@ const styles = StyleSheet.create({
   nicknameBtnGhostText: { fontSize: FONT_SIZE.sm, color: COLORS.textSecondary },
   nicknameBtnPrimary: { backgroundColor: COLORS.accent },
   nicknameBtnPrimaryText: { fontSize: FONT_SIZE.sm, color: COLORS.white, fontWeight: '500' },
+
+  memberSwitchEntry: {
+    marginTop: SPACING.sm,
+    paddingTop: SPACING.sm,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    minHeight: MIN_TOUCH_SIZE,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  memberSwitchEntryBody: { flex: 1 },
+  memberSwitchEntryText: { fontSize: FONT_SIZE.sm, color: COLORS.accentDark, fontWeight: '500' },
+  memberSwitchEntrySub: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: 2 },
+  memberSwitchArrow: { fontSize: FONT_SIZE.sm, color: COLORS.textTertiary, marginLeft: SPACING.sm },
+  memberSwitchPanel: {
+    marginTop: SPACING.xs,
+    padding: SPACING.sm,
+    borderRadius: RADIUS.sm,
+    backgroundColor: COLORS.bgAlt,
+  },
+  memberSwitchHint: { fontSize: FONT_SIZE.xs, color: COLORS.textSecondary, lineHeight: 18 },
+  memberSwitchNote: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, lineHeight: 18, marginTop: SPACING.xs },
+  memberCandidate: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: MIN_TOUCH_SIZE,
+    marginTop: SPACING.xs,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.xs,
+    borderRadius: RADIUS.sm,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+  },
+  memberCandidateDisabled: { opacity: 0.5 },
+  memberCandidateAvatar: { fontSize: 22, marginRight: SPACING.sm },
+  memberCandidateBody: { flex: 1 },
+  memberCandidateName: { fontSize: FONT_SIZE.sm, fontWeight: '500', color: COLORS.text },
+  memberCandidateSub: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: 1 },
+  memberCandidateArrow: {
+    fontSize: FONT_SIZE.xs,
+    color: COLORS.accentDark,
+    fontWeight: '500',
+    marginLeft: SPACING.xs,
+  },
 
   ledgerName: { fontSize: FONT_SIZE.lg, color: COLORS.text },
   ledgerSub: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: 2 },

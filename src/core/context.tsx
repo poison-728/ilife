@@ -12,7 +12,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { DEFAULT_PERSONAL_LEDGER_NAME } from '../constants/presets';
 import { genUuid } from '../constants/uuid';
 import { buildAccountSeeds, buildCategorySeeds } from '../domain/seed';
-import { pickStartupLedger, normalizeLedgerName } from '../domain/ledger';
+import { findFamilyLedger, pickStartupLedger, normalizeLedgerName } from '../domain/ledger';
 import { ExpoSqliteDriver } from '../db/expoDriver';
 import { Repositories } from '../db/repositories';
 import { migrate } from '../db/schema';
@@ -40,6 +40,12 @@ export interface AppState {
    * @returns 昵称是否合法并保存成功
    */
   updateMyNickname: (nickname: string) => boolean;
+  /**
+   * 切回本机已经拿到的另一个已有成员（例如清数据后同步回来的旧身份）。
+   * 只改“这台手机是谁”，不删除/合并账目；成功后优先打开目标的个人账本。
+   * @returns 切换后的成员；目标不存在或已是当前成员时返回 null
+   */
+  switchMember: (memberId: string) => Member | null;
   /**
    * 创建家庭账本并切过去。
    *
@@ -166,6 +172,30 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     [repos, member, notifyChanged],
   );
 
+  const switchMember = useCallback(
+    (memberId: string): Member | null => {
+      if (repos === null) return null;
+      const nextMember = repos.switchMyMember(memberId, Date.now());
+      if (nextMember === null) return null;
+
+      setMember(nextMember);
+      const ledgers = repos.listLedgers();
+      const targetLedger =
+        ledgers.find(
+          (item) => item.type === 'personal' && item.ownerMemberId === nextMember.id,
+        ) ??
+        findFamilyLedger(ledgers) ??
+        ledgers[0];
+      if (targetLedger !== undefined) {
+        setLedgerUuidState(targetLedger.uuid);
+        if (driver !== null) new SyncMeta(driver).setCurrentLedgerUuid(targetLedger.uuid);
+      }
+      notifyChanged();
+      return nextMember;
+    },
+    [repos, driver, notifyChanged],
+  );
+
   const setLedgerUuid = useCallback(
     (uuid: string) => {
       setLedgerUuidState(uuid);
@@ -209,6 +239,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       driver,
       createMember,
       updateMyNickname,
+      switchMember,
       createFamilyLedger,
       setLedgerUuid,
       notifyChanged,
@@ -216,7 +247,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     }),
     [
       ready, error, member, ledgerUuid, refreshTick, repos, driver,
-      createMember, updateMyNickname, createFamilyLedger, setLedgerUuid, notifyChanged, reload,
+      createMember, updateMyNickname, switchMember, createFamilyLedger, setLedgerUuid, notifyChanged, reload,
     ],
   );
 

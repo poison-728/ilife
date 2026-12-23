@@ -14,7 +14,7 @@ import {
 } from '../src/sync/changeFile';
 import { ENTITY_TYPES } from '../src/sync/types';
 import { buildTransactionCsvRows, type CsvLookups } from '../src/domain/export';
-import type { MemberProfile, Transaction } from '../src/domain/types';
+import type { Ledger, MemberProfile, Transaction } from '../src/domain/types';
 
 const nodeRequire = createRequire(import.meta.url);
 const { DatabaseSync } = nodeRequire('node:sqlite') as typeof import('node:sqlite');
@@ -433,5 +433,148 @@ describe('成员资料：CSV 导出能显示对端昵称', () => {
       makeLookups({ id: MEMBER_A, nickname: '小苗苗' }, []),
     );
     expect(rows[0]![8]).toBe(MEMBER_B);
+  });
+});
+
+describe('找回旧成员：切换本机成员身份', () => {
+  const MEMBER_C = 'member-c-0003';
+  const MEMBER_TEMP = 'temp-new-0004';
+
+  function ledger(
+    uuid: string,
+    ownerMemberId: string | null,
+    name: string,
+  ): Ledger {
+    return {
+      uuid,
+      updatedAt: NOW,
+      deletedAt: null,
+      type: ownerMemberId === null ? 'family' : 'personal',
+      ownerMemberId,
+      name,
+      currency: 'CNY',
+    };
+  }
+
+  function prepare(): { db: NodeSqliteDriver; repo: Repositories } {
+    const db = new NodeSqliteDriver();
+    migrate(db);
+    const repo = new Repositories(db);
+    // 旧成员 B 在这台手机清数据以前已经把资料与个人账本同步到云盘
+    repo.saveMemberProfile(profile(MEMBER_B, '旧成员', NOW));
+    repo.saveLedger(ledger('ledger-b', MEMBER_B, '旧成员的个人账本'));
+    repo.saveLedger(ledger('ledger-family', null, '我们的家庭账本'));
+    // 清数据后新建的临时成员 T 是当前本机身份
+    repo.saveMemberProfile({ ...profile(MEMBER_TEMP, '临时新成员', NOW), avatar: '🐰' });
+    repo.saveMe({
+      id: MEMBER_TEMP,
+      nickname: '临时新成员',
+      avatar: '🐰',
+      isMe: true,
+      createdAt: NOW + 20,
+    });
+    repo.saveLedger(ledger('ledger-temp', MEMBER_TEMP, '新成员的个人账本'));
+    return { db, repo };
+  }
+
+  it('列出已同步的旧成员，不列出当前成员；切回后 ID/昵称/头像恢复，可再次切回', () => {
+    const { repo } = prepare();
+
+    const candidates = repo.listSwitchableMembers();
+    expect(candidates.find((item) => item.memberId === MEMBER_TEMP)).toBeUndefined();
+    expect(candidates.find((item) => item.memberId === MEMBER_B)).toMatchObject({
+      nickname: '旧成员',
+      personalLedgerName: '旧成员的个人账本',
+      known: true,
+    });
+
+    const switched = repo.switchMyMember(MEMBER_B, NOW + 100);
+
+    expect(switched).toEqual({
+      id: MEMBER_B,
+      nickname: '旧成员',
+      avatar: '🙂',
+      isMe: true,
+      createdAt: NOW + 100,
+    });
+    expect(repo.getMe()).toEqual(switched);
+    // 不删资料/账本，也不把“临时新成员”从可切换列表里去掉
+    expect(repo.getMemberProfile(MEMBER_B)).toMatchObject({
+      nickname: '旧成员',
+      updatedAt: NOW,
+    });
+    expect(repo.listLedgers().map((item) => item.uuid).sort()).toEqual([
+      'ledger-b',
+      'ledger-family',
+      'ledger-temp',
+    ]);
+    expect(repo.listSwitchableMembers().find((item) => item.memberId === MEMBER_TEMP)).toMatchObject({
+      nickname: '临时新成员',
+      personalLedgerName: '新成员的个人账本',
+    });
+
+    expect(repo.switchMyMember(MEMBER_TEMP, NOW + 200)).toMatchObject({
+      id: MEMBER_TEMP,
+      nickname: '临时新成员',
+      avatar: '🐰',
+    });
+  });
+
+  it('只找到旧个人账本归属、没有成员资料时仍能切回，昵称回退为成员 ID', () => {
+    const { repo } = prepare();
+    repo.saveLedger(ledger('ledger-c', MEMBER_C, '没有资料的旧账本'));
+
+    const switched = repo.switchMyMember(MEMBER_C, NOW + 100);
+
+    expect(switched).toMatchObject({
+      id: MEMBER_C,
+      nickname: `成员 ${MEMBER_C.slice(0, 8)}`,
+      avatar: '👤',
+    });
+    expect(repo.getMe()?.id).toBe(MEMBER_C);
+    expect(repo.getMemberProfile(MEMBER_C)).toBeNull();
+  });
+
+  it('切回旧成员后改名仍是同一个 ID，并沿旧资料时间继续前进', () => {
+    const { repo } = prepare();
+    repo.switchMyMember(MEMBER_B, NOW + 100);
+
+    expect(repo.renameMyMember(MEMBER_B, '找回后的新昵称', NOW + 50)).toMatchObject({
+      id: MEMBER_B,
+      nickname: '找回后的新昵称',
+    });
+    expect(repo.getMemberProfile(MEMBER_B)).toMatchObject({
+      memberId: MEMBER_B,
+      nickname: '找回后的新昵称',
+      updatedAt: NOW + 50,
+    });
+  });
+
+  it('不存在的成员、空 ID、当前成员或已删除资料都不能切换，原成员保持不变', () => {
+    const { repo } = prepare();
+    repo.saveMemberProfile({ ...profile(MEMBER_C, '已删除资料'), deletedAt: NOW + 5 });
+
+    expect(repo.switchMyMember('', NOW + 100)).toBeNull();
+    expect(repo.switchMyMember('member-does-not-exist', NOW + 100)).toBeNull();
+    expect(repo.switchMyMember(MEMBER_TEMP, NOW + 100)).toBeNull();
+    expect(repo.switchMyMember(MEMBER_C, NOW + 100)).toBeNull();
+    expect(repo.getMe()).toMatchObject({ id: MEMBER_TEMP, nickname: '临时新成员' });
+  });
+
+  it('写本地成员失败时整次切换回滚，不会出现没有当前成员或只写一半', () => {
+    const { db, repo } = prepare();
+    db.exec(`
+      CREATE TRIGGER fail_member_switch
+      BEFORE INSERT ON members
+      WHEN NEW.id = '${MEMBER_B}'
+      BEGIN
+        SELECT RAISE(ABORT, 'member switch failed');
+      END;
+    `);
+
+    expect(() => repo.switchMyMember(MEMBER_B, NOW + 100)).toThrow('member switch failed');
+    expect(repo.getMe()).toMatchObject({ id: MEMBER_TEMP, nickname: '临时新成员' });
+    expect(repo.getMemberProfile(MEMBER_B)?.nickname).toBe('旧成员');
+    expect(repo.listSwitchableMembers().some((item) => item.memberId === MEMBER_B)).toBe(true);
   });
 });
