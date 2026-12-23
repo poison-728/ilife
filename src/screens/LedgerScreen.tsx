@@ -5,9 +5,10 @@ import { TransactionRow } from '../components/TransactionRow';
 import { COLORS, FONT_SIZE, SPACING } from '../constants/theme';
 import { useApp } from '../core/context';
 import { addMonths, currentMonth, dateLabel, monthLabel } from '../domain/date';
+import { memberShortName } from '../domain/members';
 import { formatCents } from '../domain/money';
 import { groupByDay, monthlySummary, type DayGroup } from '../domain/stats';
-import type { Account, Category, Transaction } from '../domain/types';
+import type { Account, Category, MemberProfile, Transaction } from '../domain/types';
 import { CalendarScreen } from './CalendarScreen';
 import { SearchScreen } from './SearchScreen';
 
@@ -37,6 +38,8 @@ export function LedgerScreen({ onEdit }: LedgerScreenProps): React.JSX.Element {
   const [allTransactions, setAllTransactions] = useState<Transaction[]>([]);
   const [categories, setCategories] = useState<Map<string, Category>>(new Map());
   const [accounts, setAccounts] = useState<Map<string, Account>>(new Map());
+  const [profiles, setProfiles] = useState<MemberProfile[]>([]);
+  const [isFamilyLedger, setIsFamilyLedger] = useState(false);
   const listRef = useRef<FlatList<DayGroup>>(null);
 
   useEffect(() => {
@@ -47,6 +50,8 @@ export function LedgerScreen({ onEdit }: LedgerScreenProps): React.JSX.Element {
     setGroups(groupByDay(txs.filter((t) => t.occurredOn.slice(0, 7) === month)));
     setCategories(new Map(repos.listCategories(ledgerUuid).map((c) => [c.uuid, c])));
     setAccounts(new Map(repos.listAccounts(ledgerUuid).map((a) => [a.uuid, a])));
+    setProfiles(repos.listMemberProfiles());
+    setIsFamilyLedger(repos.getLedger(ledgerUuid)?.type === 'family');
   }, [repos, ledgerUuid, month, refreshTick]);
 
   const summary = useMemo(() => monthlySummary(allTransactions, month), [allTransactions, month]);
@@ -100,13 +105,16 @@ export function LedgerScreen({ onEdit }: LedgerScreenProps): React.JSX.Element {
             }
             account={accounts.get(tx.accountUuid) ?? null}
             toAccount={tx.toAccountUuid === null ? null : (accounts.get(tx.toAccountUuid) ?? null)}
+            recorderName={
+              isFamilyLedger ? memberShortName(tx.createdBy, member, profiles) : null
+            }
             onPress={() => onEdit(tx)}
             onLongPress={() => handleDelete(tx)}
           />
         ))}
       </View>
     ),
-    [categories, accounts, handleDelete, onEdit],
+    [categories, accounts, isFamilyLedger, member, profiles, handleDelete, onEdit],
   );
 
   if (mode === 'search') {

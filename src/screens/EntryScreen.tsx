@@ -10,7 +10,7 @@ import { genUuid } from '../constants/uuid';
 import { subCategoriesOf, topLevelCategories, validateCategoryPair } from '../domain/categories';
 import { dateShortLabel, todayString } from '../domain/date';
 import { evaluateAmountExpression, formatCents } from '../domain/money';
-import type { Account, Category, Transaction, TransactionType } from '../domain/types';
+import type { Account, Category, Ledger, Transaction, TransactionType } from '../domain/types';
 
 const TYPE_OPTIONS: { key: TransactionType; label: string }[] = [
   { key: 'expense', label: '支出' },
@@ -47,6 +47,7 @@ export function EntryScreen({ editing = null, onClose }: EntryScreenProps): Reac
   );
   const [categories, setCategories] = useState<Category[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [ledger, setLedger] = useState<Ledger | null>(null);
   const [categoryUuid, setCategoryUuid] = useState<string | null>(editing?.categoryUuid ?? null);
   const [subCategoryUuid, setSubCategoryUuid] = useState<string | null>(editing?.subCategoryUuid ?? null);
   const [accountUuid, setAccountUuid] = useState<string | null>(editing?.accountUuid ?? null);
@@ -81,6 +82,7 @@ export function EntryScreen({ editing = null, onClose }: EntryScreenProps): Reac
     const accs = repos.listAccounts(ledgerUuid);
     setCategories(cats);
     setAccounts(accs);
+    setLedger(repos.getLedger(ledgerUuid));
 
     // 切换账本/类型后原选择可能失效，重置到首个可用项
     const kind = type === 'income' ? 'income' : 'expense';
@@ -258,6 +260,38 @@ export function EntryScreen({ editing = null, onClose }: EntryScreenProps): Reac
           <Text style={styles.close}>取消</Text>
         </Pressable>
       </View>
+
+      {/* 记账前先明确钱记到哪本账：个人 / 家庭共用一套界面，不写清楚很容易记错 */}
+      {ledger !== null && (
+        <View
+          style={[styles.ledgerHint, ledger.type === 'family' && styles.ledgerHintFamily]}
+          accessible
+          accessibilityLabel={`${editing === null ? '记入' : '所属账本'}：${ledger.name}，${
+            ledger.type === 'family' ? '家庭账本，两人共用' : '个人账本，仅自己'
+          }`}
+        >
+          <Text style={styles.ledgerHintLabel}>{editing === null ? '记入' : '所属'}</Text>
+          <Text style={styles.ledgerHintName} numberOfLines={1}>
+            {ledger.type === 'family' ? '🏠 ' : '📒 '}
+            {ledger.name}
+          </Text>
+          <View
+            style={[
+              styles.ledgerHintTag,
+              ledger.type === 'family' && styles.ledgerHintTagFamily,
+            ]}
+          >
+            <Text
+              style={[
+                styles.ledgerHintTagText,
+                ledger.type === 'family' && styles.ledgerHintTagTextFamily,
+              ]}
+            >
+              {ledger.type === 'family' ? '两人共用' : '仅自己'}
+            </Text>
+          </View>
+        </View>
+      )}
 
       <ScrollView
         style={styles.scroll}
@@ -477,6 +511,32 @@ const styles = StyleSheet.create({
   typeText: { fontSize: FONT_SIZE.md, color: COLORS.textSecondary },
   typeTextActive: { color: COLORS.white, fontWeight: '500' },
   close: { fontSize: FONT_SIZE.md, color: COLORS.textSecondary, paddingHorizontal: SPACING.sm },
+
+  ledgerHint: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+    marginHorizontal: SPACING.md,
+    marginBottom: SPACING.sm,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.sm,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+  },
+  ledgerHintFamily: { backgroundColor: COLORS.surfaceAlt, borderColor: COLORS.accent },
+  ledgerHintLabel: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary },
+  ledgerHintName: { flex: 1, fontSize: FONT_SIZE.sm, fontWeight: '600', color: COLORS.text },
+  ledgerHintTag: {
+    paddingHorizontal: SPACING.xs,
+    paddingVertical: 1,
+    borderRadius: RADIUS.xs,
+    backgroundColor: COLORS.bgAlt,
+  },
+  ledgerHintTagFamily: { backgroundColor: COLORS.accent },
+  ledgerHintTagText: { fontSize: FONT_SIZE.xs, color: COLORS.textSecondary },
+  ledgerHintTagTextFamily: { color: COLORS.white, fontWeight: '500' },
 
   scroll: { flex: 1 },
   scrollContent: { paddingHorizontal: SPACING.md, paddingBottom: SPACING.md },

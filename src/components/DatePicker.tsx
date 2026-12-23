@@ -12,6 +12,13 @@ export interface DatePickerProps {
   value: string;
   onSelect: (date: string) => void;
   onClose: () => void;
+  /**
+   * 是否允许选择晚于今天的日期。
+   *
+   * 默认 false：记账日期不能是未来（「明天花了多少」没有意义）。
+   * 目标截止日期是另一回事：它本来就该选未来，所以由调用方显式打开。
+   */
+  allowFuture?: boolean;
 }
 
 /**
@@ -23,7 +30,13 @@ export interface DatePickerProps {
  * 约束：**不允许选未来日期**——记一笔「明天花了多少」没有意义，
  * 却会让「本月支出」这类统计在当天看是虚高的。
  */
-export function DatePicker({ visible, value, onSelect, onClose }: DatePickerProps): React.JSX.Element {
+export function DatePicker({
+  visible,
+  value,
+  onSelect,
+  onClose,
+  allowFuture = false,
+}: DatePickerProps): React.JSX.Element {
   const today = todayString();
 
   // 打开时定位到已选日期所在月，而不是永远从当月开始
@@ -44,8 +57,9 @@ export function DatePicker({ visible, value, onSelect, onClose }: DatePickerProp
     setViewMonth(d.getMonth() + 1);
   };
 
-  /** 是否已到当月：禁止翻到未来月份 */
+  /** 是否已到当月：记账选日期时禁止翻到未来月份 */
   const atCurrentMonth = viewYear === new Date().getFullYear() && viewMonth === new Date().getMonth() + 1;
+  const nextDisabled = !allowFuture && atCurrentMonth;
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -62,10 +76,10 @@ export function DatePicker({ visible, value, onSelect, onClose }: DatePickerProp
             <Pressable
               onPress={() => shiftMonth(1)}
               hitSlop={8}
-              disabled={atCurrentMonth}
+              disabled={nextDisabled}
               accessibilityRole="button"
             >
-              <Text style={[styles.arrow, atCurrentMonth && styles.arrowDisabled]}>›</Text>
+              <Text style={[styles.arrow, nextDisabled && styles.arrowDisabled]}>›</Text>
             </Pressable>
           </View>
 
@@ -84,7 +98,7 @@ export function DatePicker({ visible, value, onSelect, onClose }: DatePickerProp
               }
               const selected = cell === value;
               const isToday = cell === today;
-              const disabled = isFutureDate(cell);
+              const disabled = !allowFuture && isFutureDate(cell);
               return (
                 <Pressable
                   key={cell}

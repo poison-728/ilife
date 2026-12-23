@@ -220,6 +220,72 @@ export function byMemberInPeriod(
     .sort((a, b) => b.amount - a.amount || (a.memberId < b.memberId ? -1 : 1));
 }
 
+export type MemberContributionSort = 'amount' | 'count';
+
+export interface MemberContribution extends MemberPeriodStat {
+  /** 金额占比；与旧字段 ratio 相同，保留两个名字是为了让口径一眼能看懂 */
+  amountRatio: number;
+  /** 笔数占比 */
+  countRatio: number;
+}
+
+/**
+ * 家庭账本的成员贡献：包含本期还没记账的已知成员（金额、笔数都补 0）。
+ *
+ * `byMemberInPeriod` 只返回有记录的人，所以只有一人记账时界面会整块消失。
+ * 这里把 `memberIds`（来自自己、成员资料和整个账本的历史）补进来，并同时给出
+ * 金额占比 / 笔数占比。排序由界面决定「按金额」还是「按笔数」，统计口径仍与
+ * 同页的分类统计一致：同周期、同类型、未删除、转账不计入。
+ */
+export function memberContributionsInPeriod(
+  transactions: readonly Transaction[],
+  kind: 'income' | 'expense',
+  period: Period,
+  memberIds: readonly string[],
+  sortBy: MemberContributionSort = 'amount',
+): MemberContribution[] {
+  const active = byMemberInPeriod(transactions, kind, period);
+  const activeById = new Map(active.map((stat) => [stat.memberId, stat]));
+  const ids = new Set<string>();
+  for (const id of memberIds) if (id !== '') ids.add(id);
+  for (const stat of active) ids.add(stat.memberId);
+
+  const totalAmount = active.reduce((sum, stat) => sum + stat.amount, 0);
+  const totalCount = active.reduce((sum, stat) => sum + stat.count, 0);
+
+  const rows = Array.from(ids, (memberId) => {
+    const stat = activeById.get(memberId);
+    const amount = stat?.amount ?? 0;
+    const count = stat?.count ?? 0;
+    const amountRatio = totalAmount === 0 ? 0 : amount / totalAmount;
+    return {
+      memberId,
+      amount,
+      count,
+      ratio: amountRatio,
+      amountRatio,
+      countRatio: totalCount === 0 ? 0 : count / totalCount,
+    };
+  });
+
+  rows.sort((a, b) => {
+    if (sortBy === 'count') {
+      return (
+        b.count - a.count ||
+        b.amount - a.amount ||
+        (a.memberId < b.memberId ? -1 : a.memberId > b.memberId ? 1 : 0)
+      );
+    }
+    return (
+      b.amount - a.amount ||
+      b.count - a.count ||
+      (a.memberId < b.memberId ? -1 : a.memberId > b.memberId ? 1 : 0)
+    );
+  });
+
+  return rows;
+}
+
 export interface TrendPoint {
   month: string;
   income: number;

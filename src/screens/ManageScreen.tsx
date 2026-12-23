@@ -3,25 +3,35 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 
 import { useApp } from '../core/context';
 import { useSync } from '../core/sync';
-import { accountTypeEmoji, accountTypeLabel } from '../constants/presets';
 import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
-import { accountBalance, netWorth } from '../domain/balance';
+import { netWorth } from '../domain/balance';
+import { effectiveGoalStatus } from '../domain/goals';
 import {
   DEFAULT_FAMILY_LEDGER_NAME,
   LEDGER_NAME_MAX,
   findFamilyLedger,
   normalizeLedgerName,
 } from '../domain/ledger';
+import { familyMemberDisplays } from '../domain/members';
 import { formatCents } from '../domain/money';
-import type { Account, Budget, Ledger, Transaction } from '../domain/types';
+import type {
+  Account,
+  Budget,
+  Goal,
+  Ledger,
+  MemberProfile,
+  Transaction,
+} from '../domain/types';
 import { AccountManageScreen } from './AccountManageScreen';
+import { AssetsScreen } from './AssetsScreen';
 import { BackupScreen } from './BackupScreen';
 import { BudgetSettingsScreen } from './BudgetSettingsScreen';
+import { GoalsScreen } from './GoalsScreen';
 import { SubCategoryManageScreen } from './SubCategoryManageScreen';
 import { SyncSettingsScreen } from './SyncSettingsScreen';
 
 /**
- * 我的：成员信息 + 账户余额概览 + 账户/子分类管理入口 + 云同步入口 + 预算设置 + 导出备份。
+ * 我的：成员信息 + 当前账本 + 资产/目标入口 + 各类设置。
  *
  * 这里只放已经可用的功能，不做占位按钮——点了没反应比不显示更糟。
  */
@@ -33,6 +43,8 @@ export function ManageScreen(): React.JSX.Element {
   const [managingSync, setManagingSync] = useState(false);
   const [managingBudget, setManagingBudget] = useState(false);
   const [managingBackup, setManagingBackup] = useState(false);
+  const [managingAssets, setManagingAssets] = useState(false);
+  const [managingGoals, setManagingGoals] = useState(false);
   const [pickingLedger, setPickingLedger] = useState(false);
   const [creatingFamily, setCreatingFamily] = useState(false);
   const [familyName, setFamilyName] = useState(DEFAULT_FAMILY_LEDGER_NAME);
@@ -43,6 +55,8 @@ export function ManageScreen(): React.JSX.Element {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [budget, setBudget] = useState<Budget | null>(null);
+  const [goals, setGoals] = useState<Goal[]>([]);
+  const [profiles, setProfiles] = useState<MemberProfile[]>([]);
 
   useEffect(() => {
     if (repos === null || ledgerUuid === null) return;
@@ -52,11 +66,15 @@ export function ManageScreen(): React.JSX.Element {
     setAccounts(repos.listAccounts(ledgerUuid));
     setTransactions(repos.listTransactions(ledgerUuid));
     setBudget(repos.getBudget(ledgerUuid));
+    setGoals(repos.listGoals(ledgerUuid));
+    setProfiles(repos.listMemberProfiles());
   }, [repos, ledgerUuid, refreshTick]);
 
   const worth = netWorth(accounts, transactions);
 
   const familyLedger = findFamilyLedger(ledgers);
+  const familyMembers =
+    ledger?.type === 'family' ? familyMemberDisplays(transactions, profiles, member) : [];
 
   const handleCreateFamily = () => {
     const normalized = normalizeLedgerName(familyName);
@@ -90,6 +108,17 @@ export function ManageScreen(): React.JSX.Element {
           budget.monthlyAmount === 0 ? '未设' : formatCents(budget.monthlyAmount)
         }`;
 
+  const activeGoals = goals.filter((g) => effectiveGoalStatus(g) === 'active').length;
+  const doneGoals = goals.filter((g) => effectiveGoalStatus(g) === 'done').length;
+  const goalsSummary =
+    goals.length === 0
+      ? '还没有目标，添加一个攒钱目标'
+      : `进行中 ${activeGoals} 个 · 已达成 ${doneGoals} 个${
+          goals.length > activeGoals + doneGoals
+            ? ` · 已归档 ${goals.length - activeGoals - doneGoals} 个`
+            : ''
+        }`;
+
   if (managingSubs) {
     return <SubCategoryManageScreen onClose={() => setManagingSubs(false)} />;
   }
@@ -108,6 +137,14 @@ export function ManageScreen(): React.JSX.Element {
 
   if (managingBackup) {
     return <BackupScreen onClose={() => setManagingBackup(false)} />;
+  }
+
+  if (managingAssets) {
+    return <AssetsScreen onClose={() => setManagingAssets(false)} />;
+  }
+
+  if (managingGoals) {
+    return <GoalsScreen onClose={() => setManagingGoals(false)} />;
   }
 
   return (
@@ -139,6 +176,50 @@ export function ManageScreen(): React.JSX.Element {
               {ledgers.length > 1 ? (pickingLedger ? ' · 收起' : ' · 点这里切换账本') : ''}
             </Text>
           </Pressable>
+
+          {ledger?.type === 'family' && (
+            <View style={styles.familyMembers}>
+              <View style={styles.familyMembersHeader}>
+                <Text style={styles.familyMembersTitle}>家庭成员</Text>
+                <Text style={styles.familyMembersBadge}>👥 两人共用</Text>
+              </View>
+              <View style={styles.familyMemberList}>
+                {familyMembers.map((display) => (
+                  <View
+                    key={display.memberId}
+                    style={[
+                      styles.familyMemberRow,
+                      !display.known && styles.familyMemberRowPending,
+                    ]}
+                  >
+                    <Text style={styles.familyMemberAvatar}>{display.avatar}</Text>
+                    <View style={styles.familyMemberBody}>
+                      <Text style={styles.familyMemberName} numberOfLines={1}>
+                        {display.nickname}
+                        {display.isSelf ? '（你）' : ''}
+                      </Text>
+                      <Text style={styles.familyMemberSub}>
+                        {display.isSelf
+                          ? '本机成员'
+                          : display.known
+                            ? '已同步成员'
+                            : '待对方手机升级并同步后显示昵称'}
+                      </Text>
+                    </View>
+                  </View>
+                ))}
+                {familyMembers.length < 2 && (
+                  <View style={[styles.familyMemberRow, styles.familyMemberRowPending]}>
+                    <Text style={styles.familyMemberAvatar}>👤</Text>
+                    <View style={styles.familyMemberBody}>
+                      <Text style={styles.familyMemberName}>另一位成员</Text>
+                      <Text style={styles.familyMemberSub}>对方同步或记账后会自动出现</Text>
+                    </View>
+                  </View>
+                )}
+              </View>
+            </View>
+          )}
 
           {pickingLedger &&
             ledgers.map((l) => (
@@ -221,48 +302,34 @@ export function ManageScreen(): React.JSX.Element {
         </View>
       </View>
 
-      {/* 账户余额 */}
+      {/* 资产与目标：入口放在「我的」，独立页面展示明细，避免两边重复维护 */}
       <View style={styles.section}>
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>账户余额</Text>
-          <Pressable onPress={() => setManagingAccounts(true)} hitSlop={8} accessibilityRole="button">
-            <Text style={styles.sectionAction}>管理</Text>
-          </Pressable>
-        </View>
-        <View style={styles.card}>
-          {accounts.length === 0 ? (
-            <Text style={styles.emptyText}>还没有账户，点「管理」添加</Text>
-          ) : (
-            accounts.map((acc, index) => (
-              <View
-                key={acc.uuid}
-                style={[styles.accountRow, index > 0 && styles.accountRowBorder]}
-              >
-                <Text style={styles.accountEmoji}>{accountTypeEmoji(acc.type)}</Text>
-                <View style={styles.accountInfo}>
-                  <Text style={styles.accountName} numberOfLines={1}>
-                    {acc.name}
-                  </Text>
-                  <Text style={styles.accountType}>{accountTypeLabel(acc.type)}</Text>
-                </View>
-                <Text style={styles.accountBalance}>
-                  {formatCents(accountBalance(acc, transactions))}
-                </Text>
-              </View>
-            ))
-          )}
-        </View>
-      </View>
-
-      {/* 净资产 */}
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>净资产</Text>
-        <View style={styles.card}>
-          <Text style={styles.netWorth}>{formatCents(worth.net)}</Text>
-          <Text style={styles.netWorthSub}>
-            资产 {formatCents(worth.assets)} · 负债 {formatCents(worth.liabilities)}
-          </Text>
-        </View>
+        <Text style={styles.sectionTitle}>资产与目标</Text>
+        <Pressable
+          style={styles.entry}
+          onPress={() => setManagingAssets(true)}
+          accessibilityRole="button"
+        >
+          <View style={styles.entryBody}>
+            <Text style={styles.entryText}>资产总览</Text>
+            <Text style={styles.entrySub}>
+              净资产 {formatCents(worth.net)} · 资产 {formatCents(worth.assets)} · 负债{' '}
+              {formatCents(worth.liabilities)}
+            </Text>
+          </View>
+          <Text style={styles.entryArrow}>›</Text>
+        </Pressable>
+        <Pressable
+          style={[styles.entry, styles.entrySpacing]}
+          onPress={() => setManagingGoals(true)}
+          accessibilityRole="button"
+        >
+          <View style={styles.entryBody}>
+            <Text style={styles.entryText}>账本目标</Text>
+            <Text style={styles.entrySub}>{goalsSummary}</Text>
+          </View>
+          <Text style={styles.entryArrow}>›</Text>
+        </Pressable>
       </View>
 
       {/* 设置入口 */}
@@ -331,19 +398,12 @@ const styles = StyleSheet.create({
   content: { padding: SPACING.md, paddingBottom: SPACING.xl },
 
   section: { marginBottom: SPACING.md },
-  sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: SPACING.sm,
-  },
   sectionTitle: {
     fontSize: FONT_SIZE.sm,
     color: COLORS.textSecondary,
     fontWeight: '500',
     marginBottom: SPACING.sm,
   },
-  sectionAction: { fontSize: FONT_SIZE.sm, color: COLORS.accentDark, marginBottom: SPACING.sm },
   card: {
     backgroundColor: COLORS.surface,
     borderRadius: RADIUS.lg,
@@ -369,22 +429,39 @@ const styles = StyleSheet.create({
   ledgerOptionName: { fontSize: FONT_SIZE.md, color: COLORS.text },
   ledgerOptionOwner: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: 2 },
 
-  accountRow: {
+  familyMembers: {
+    marginTop: SPACING.sm,
+    paddingTop: SPACING.sm,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+  },
+  familyMembersHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: SPACING.sm,
+    justifyContent: 'space-between',
+    marginBottom: SPACING.xs,
   },
-  accountRowBorder: { borderTopWidth: 1, borderTopColor: COLORS.border },
-  accountEmoji: { fontSize: 20, marginRight: SPACING.sm },
-  accountInfo: { flex: 1 },
-  accountName: { fontSize: FONT_SIZE.md, color: COLORS.text },
-  accountType: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: 2 },
-  accountBalance: { fontSize: FONT_SIZE.lg, fontWeight: '500', color: COLORS.text },
-
-  netWorth: { fontSize: FONT_SIZE.xxl, fontWeight: '500', color: COLORS.text },
-  netWorthSub: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: SPACING.xs },
-
-  emptyText: { fontSize: FONT_SIZE.sm, color: COLORS.textTertiary },
+  familyMembersTitle: { fontSize: FONT_SIZE.xs, color: COLORS.textSecondary, fontWeight: '500' },
+  familyMembersBadge: { fontSize: FONT_SIZE.xs, color: COLORS.accentDark, fontWeight: '500' },
+  familyMemberList: { gap: SPACING.xs },
+  familyMemberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.xs,
+    borderRadius: RADIUS.sm,
+    backgroundColor: COLORS.bgAlt,
+  },
+  familyMemberRowPending: {
+    backgroundColor: COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: COLORS.borderSubtle,
+  },
+  familyMemberAvatar: { fontSize: 22, marginRight: SPACING.sm },
+  familyMemberBody: { flex: 1 },
+  familyMemberName: { fontSize: FONT_SIZE.sm, fontWeight: '500', color: COLORS.text },
+  familyMemberSub: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: 1 },
 
   entry: {
     flexDirection: 'row',

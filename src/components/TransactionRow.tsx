@@ -11,6 +11,8 @@ export interface TransactionRowProps {
   subCategory: Category | null;
   account: Account | null;
   toAccount: Account | null;
+  /** 家庭账本里的记账人简写（“你”或对方昵称）；个人账本不传 */
+  recorderName?: string | null;
   onPress: () => void;
   onLongPress: () => void;
 }
@@ -26,6 +28,7 @@ export function TransactionRow({
   subCategory,
   account,
   toAccount,
+  recorderName = null,
   onPress,
   onLongPress,
 }: TransactionRowProps): React.JSX.Element {
@@ -41,7 +44,9 @@ export function TransactionRow({
       onPress={onPress}
       onLongPress={onLongPress}
       accessibilityRole="button"
-      accessibilityLabel={`${title} ${formatCents(tx.amount)}，点击编辑，长按删除`}
+      accessibilityLabel={`${title} ${formatCents(tx.amount)}${
+        recorderName !== null && recorderName !== '' ? `，由${recorderName}记账` : ''
+      }，点击编辑，长按删除`}
     >
       <View style={[styles.icon, { backgroundColor: (category?.color ?? COLORS.transfer) + '22' }]}>
         <Text style={styles.iconEmoji}>{category?.icon ?? (tx.type === 'transfer' ? '⇄' : '📌')}</Text>
@@ -57,10 +62,19 @@ export function TransactionRow({
             </View>
           )}
         </View>
-        <Text style={styles.rowSub} numberOfLines={1}>
-          {tx.type === 'transfer' ? '转账' : (account?.name ?? '')}
-          {tx.note !== '' && ` · ${tx.note}`}
-        </Text>
+        <View style={styles.rowMetaLine}>
+          <Text style={styles.rowSub} numberOfLines={1}>
+            {tx.type === 'transfer' ? '转账' : (account?.name ?? '')}
+            {tx.note !== '' && ` · ${tx.note}`}
+          </Text>
+          {recorderName !== null && recorderName !== '' && (
+            <View style={styles.recorderTag}>
+              <Text style={styles.recorderTagText} numberOfLines={1}>
+                👤 {recorderName}
+              </Text>
+            </View>
+          )}
+        </View>
       </View>
       <Text
         style={[
@@ -105,7 +119,21 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.bgAlt,
   },
   subTagText: { fontSize: FONT_SIZE.xs, color: COLORS.textSecondary },
-  rowSub: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: 2 },
+  rowMetaLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+    marginTop: 2,
+  },
+  rowSub: { flex: 1, fontSize: FONT_SIZE.xs, color: COLORS.textTertiary },
+  recorderTag: {
+    flexShrink: 0,
+    paddingHorizontal: SPACING.xs,
+    paddingVertical: 1,
+    borderRadius: RADIUS.xs,
+    backgroundColor: COLORS.bgAlt,
+  },
+  recorderTagText: { fontSize: FONT_SIZE.xs, color: COLORS.accentDark },
   rowAmount: { fontSize: FONT_SIZE.lg, fontWeight: '500', color: COLORS.transfer },
   amountIncome: { color: COLORS.income },
   amountExpense: { color: COLORS.expense },

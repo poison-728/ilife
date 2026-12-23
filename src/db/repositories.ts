@@ -330,6 +330,20 @@ export class Repositories {
     );
   }
 
+  /**
+   * 软删除目标。
+   *
+   * 和交易、账户一样只落墓碑，不物理删除：物理删除会让同步对端把这条
+   * 当成「从未存在」，下一次合并又把它原样插回来。
+   */
+  softDeleteGoal(uuid: string, now: number): void {
+    this.db.run(`UPDATE goals SET deleted_at = ?, updated_at = ? WHERE uuid = ?`, [
+      now,
+      now,
+      uuid,
+    ]);
+  }
+
   // ── 预算 ──────────────────────────────────────────────────────
 
   /** 账本预算；没设过返回 null */

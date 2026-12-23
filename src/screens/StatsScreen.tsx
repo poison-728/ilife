@@ -7,18 +7,20 @@ import { TrendChart, type TrendDetail } from '../components/TrendChart';
 import { COLORS, FONT_SIZE, RADIUS, SPACING } from '../constants/theme';
 import { bySubCategoryInPeriod, subCategoriesOf } from '../domain/categories';
 import { startOfWeek, todayString } from '../domain/date';
+import { familyMemberDisplays, memberDisplay } from '../domain/members';
 import { formatCents } from '../domain/money';
 import {
   buildPieSlices,
   byCategoryInPeriod,
-  byMemberInPeriod,
   convertPeriod,
   kindSummaryInPeriod,
+  memberContributionsInPeriod,
   periodLabel,
   shiftPeriod,
   topTransactionsInPeriod,
   trendInPeriod,
   type LinePoint,
+  type MemberContributionSort,
   type Period,
 } from '../domain/stats';
 import type { Category, MemberProfile, Transaction } from '../domain/types';
@@ -40,6 +42,11 @@ const PERIOD_OPTIONS: { key: ChartPeriodKind; label: string }[] = [
 const CHART_OPTIONS: { key: 'pie' | 'trend'; label: string }[] = [
   { key: 'pie', label: '饼图' },
   { key: 'trend', label: '折线图' },
+];
+
+const MEMBER_SORT_OPTIONS: { key: MemberContributionSort; label: string }[] = [
+  { key: 'amount', label: '按金额' },
+  { key: 'count', label: '按笔数' },
 ];
 
 function currentPeriod(kind: ChartPeriodKind): Period {
@@ -64,16 +71,20 @@ export function StatsScreen(): React.JSX.Element {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [profiles, setProfiles] = useState<MemberProfile[]>([]);
+  const [isFamilyLedger, setIsFamilyLedger] = useState(false);
   /** 当前下钻查看的主分类；null 表示未展开 */
   const [drillUuid, setDrillUuid] = useState<string | null>(null);
   /** 饼图 / 折线图切换 */
   const [chartMode, setChartMode] = useState<'pie' | 'trend'>('pie');
+  /** 家庭账本成员贡献的排序依据：按金额或按笔数 */
+  const [memberSort, setMemberSort] = useState<MemberContributionSort>('amount');
 
   useEffect(() => {
     if (repos === null || ledgerUuid === null) return;
     setTransactions(repos.listTransactions(ledgerUuid));
     setCategories(repos.listCategories(ledgerUuid));
     setProfiles(repos.listMemberProfiles());
+    setIsFamilyLedger(repos.getLedger(ledgerUuid)?.type === 'family');
   }, [repos, ledgerUuid, refreshTick]);
 
   // 切换周期或类型后，原下钻的分类可能已无数据，收起以免显示空面板
@@ -138,17 +149,27 @@ export function StatsScreen(): React.JSX.Element {
     [transactions, drillUuid, period],
   );
 
-  const memberStats = useMemo(
-    () => byMemberInPeriod(transactions, kind, period),
-    [transactions, kind, period],
+  // 成员名单来自自己 + 已同步资料 + 整个家庭账本历史，不能只取本期有记录的人：
+  // 否则一个人还没记账（或只有对方记过）时，成员贡献会整块消失。
+  const familyMembers = useMemo(
+    () => (isFamilyLedger ? familyMemberDisplays(transactions, profiles, member) : []),
+    [isFamilyLedger, transactions, profiles, member],
   );
-
-  /** 成员名：本机优先用本地记录（改名立刻生效），否则查同步来的资料 */
-  const memberNames = useMemo(() => {
-    const map = new Map(profiles.map((p) => [p.memberId, p.nickname]));
-    if (member !== null) map.set(member.id, member.nickname);
-    return map;
-  }, [profiles, member]);
+  const memberDisplays = useMemo(
+    () => new Map(familyMembers.map((display) => [display.memberId, display])),
+    [familyMembers],
+  );
+  const memberIds = useMemo(
+    () => familyMembers.map((display) => display.memberId),
+    [familyMembers],
+  );
+  const memberStats = useMemo(
+    () =>
+      isFamilyLedger
+        ? memberContributionsInPeriod(transactions, kind, period, memberIds, memberSort)
+        : [],
+    [isFamilyLedger, transactions, kind, period, memberIds, memberSort],
+  );
   const drillCategory = useMemo(
     () => (drillUuid === null ? null : (categoryMap.get(drillUuid) ?? null)),
     [drillUuid, categoryMap],
@@ -241,35 +262,38 @@ export function StatsScreen(): React.JSX.Element {
         </View>
       ) : (
         <>
-          {/* 饼图 / 折线图 */}
-          <View style={styles.chartSwitch}>
-            {CHART_OPTIONS.map((opt) => (
-              <Pressable
-                key={opt.key}
-                style={[styles.switchTab, chartMode === opt.key && styles.switchTabActive]}
-                onPress={() => setChartMode(opt.key)}
-                accessibilityRole="button"
-                accessibilityState={{ selected: chartMode === opt.key }}
-              >
-                <Text style={[styles.switchText, chartMode === opt.key && styles.switchTextActive]}>
-                  {opt.label}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
+          {/* 图表：切换器贴在绘图区右上角，不再单独占一整行 */}
+          <View style={styles.chartPanel}>
+            <View style={styles.chartBody}>
+              {chartMode === 'pie' ? (
+                <PieChart slices={slices} size={180} />
+              ) : (
+                <TrendChart
+                  points={trend}
+                  color={accent}
+                  kindLabel={kind === 'expense' ? '支出' : '收入'}
+                  average={summary.average}
+                  resolveDetail={resolveDetail}
+                />
+              )}
+            </View>
 
-          <View style={styles.pieSection}>
-            {chartMode === 'pie' ? (
-              <PieChart slices={slices} size={180} />
-            ) : (
-              <TrendChart
-                points={trend}
-                color={accent}
-                kindLabel={kind === 'expense' ? '支出' : '收入'}
-                average={summary.average}
-                resolveDetail={resolveDetail}
-              />
-            )}
+            <View style={styles.chartSwitch}>
+              {CHART_OPTIONS.map((opt) => (
+                <Pressable
+                  key={opt.key}
+                  style={[styles.switchTab, chartMode === opt.key && styles.switchTabActive]}
+                  onPress={() => setChartMode(opt.key)}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: chartMode === opt.key }}
+                >
+                  <Text style={[styles.switchText, chartMode === opt.key && styles.switchTextActive]}>
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
           </View>
 
           {/* 排行榜 */}
@@ -310,41 +334,87 @@ export function StatsScreen(): React.JSX.Element {
             })}
           </View>
 
-          {/* 成员对比：只有多人记账时才显示，单人时是纯噪音 */}
-          {memberStats.length > 1 && (
+          {/* 成员贡献：家庭账本只要本期有记录就显示，没记账的成员补 0 行 */}
+          {isFamilyLedger && (
             <View style={styles.section}>
-              <Text style={styles.sectionTitle}>
-                谁记的{kind === 'expense' ? '支出' : '收入'}多
-              </Text>
+              <View style={styles.memberHeader}>
+                <Text style={styles.memberTitle}>成员贡献</Text>
+                <View style={styles.memberSortTabs}>
+                  {MEMBER_SORT_OPTIONS.map((opt) => (
+                    <Pressable
+                      key={opt.key}
+                      style={[
+                        styles.memberSortTab,
+                        memberSort === opt.key && styles.memberSortTabActive,
+                      ]}
+                      onPress={() => setMemberSort(opt.key)}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: memberSort === opt.key }}
+                    >
+                      <Text
+                        style={[
+                          styles.memberSortText,
+                          memberSort === opt.key && styles.memberSortTextActive,
+                        ]}
+                      >
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
               {memberStats.map((stat) => {
-                const name = memberNames.get(stat.memberId);
+                const display =
+                  memberDisplays.get(stat.memberId) ??
+                  memberDisplay(stat.memberId, member, profiles);
+                const ratio = memberSort === 'amount' ? stat.amountRatio : stat.countRatio;
+                const metric = memberSort === 'amount' ? '金额' : '笔数';
                 return (
-                  <View key={stat.memberId} style={styles.statRow}>
-                    <Text style={styles.statEmoji}>👤</Text>
+                  <View
+                    key={stat.memberId}
+                    style={[styles.statRow, stat.count === 0 && styles.memberIdleRow]}
+                  >
+                    <Text style={styles.statEmoji}>{display.avatar}</Text>
                     <View style={styles.statBody}>
                       <View style={styles.statHeader}>
                         <Text style={styles.statName} numberOfLines={1}>
-                          {name ?? `成员 ${stat.memberId.slice(0, 8)}`}
+                          {display.nickname}
+                          {display.isSelf ? '（你）' : ''}
                         </Text>
-                        <Text style={styles.statPercent}>{(stat.ratio * 100).toFixed(1)}%</Text>
+                        <Text style={styles.statPercent}>{(ratio * 100).toFixed(1)}%</Text>
                         <Text style={styles.statAmount}>{formatCents(stat.amount)}</Text>
                       </View>
                       <View style={styles.barTrack}>
                         <View
                           style={[
                             styles.barFill,
-                            { width: `${Math.max(2, Math.round(stat.ratio * 100))}%`, backgroundColor: accent },
+                            {
+                              width: `${ratio === 0 ? 0 : Math.max(2, Math.round(ratio * 100))}%`,
+                              backgroundColor: accent,
+                            },
                           ]}
                         />
                       </View>
                       <Text style={styles.statMeta}>
-                        {stat.count} 笔
-                        {name === undefined ? ' · 对方手机升级并同步后显示昵称' : ''}
+                        {stat.count === 0
+                          ? `本期还没有${kind === 'expense' ? '支出' : '收入'}记录`
+                          : `${stat.count} 笔 · 占${metric} ${(ratio * 100).toFixed(1)}%`}
+                        {!display.known ? ' · 对方手机升级并同步后显示昵称' : ''}
                       </Text>
                     </View>
                   </View>
                 );
               })}
+              {memberStats.length === 1 && (
+                <View style={[styles.statRow, styles.memberPendingRow]}>
+                  <Text style={styles.statEmoji}>👤</Text>
+                  <View style={styles.statBody}>
+                    <Text style={styles.memberPendingTitle}>另一位成员</Text>
+                    <Text style={styles.statMeta}>还没在这个账本记账，或对方尚未同步过来</Text>
+                  </View>
+                </View>
+              )}
             </View>
           )}
 
@@ -438,20 +508,24 @@ const styles = StyleSheet.create({
   summaryLabel: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginBottom: SPACING.xs },
   summaryValue: { fontSize: FONT_SIZE.md, fontWeight: '500', color: COLORS.text },
 
-  pieSection: { alignItems: 'center', marginBottom: SPACING.lg },
+  chartPanel: { position: 'relative', marginBottom: SPACING.lg },
+  /** 给右上角的切换器留出高度；图表从它下方开始，不遮挡最大值标签和图例 */
+  chartBody: { paddingTop: 34 },
 
   chartSwitch: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    zIndex: 1,
     flexDirection: 'row',
-    alignSelf: 'center',
     gap: SPACING.xs,
     backgroundColor: COLORS.bgAlt,
     borderRadius: RADIUS.pill,
     padding: 3,
-    marginBottom: SPACING.md,
   },
   switchTab: {
-    paddingHorizontal: SPACING.md,
-    height: 30,
+    paddingHorizontal: SPACING.sm,
+    height: 28,
     borderRadius: RADIUS.pill,
     alignItems: 'center',
     justifyContent: 'center',
@@ -489,6 +563,39 @@ const styles = StyleSheet.create({
   barTrack: { height: 6, borderRadius: 3, backgroundColor: COLORS.bgAlt, overflow: 'hidden' },
   barFill: { height: 6, borderRadius: 3 },
   statMeta: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: SPACING.xs },
+
+  memberHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: SPACING.sm,
+  },
+  memberTitle: { fontSize: FONT_SIZE.md, fontWeight: '600', color: COLORS.text },
+  memberSortTabs: {
+    flexDirection: 'row',
+    gap: 2,
+    padding: 2,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.bgAlt,
+  },
+  memberSortTab: {
+    height: 28,
+    paddingHorizontal: SPACING.sm,
+    borderRadius: RADIUS.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  memberSortTabActive: { backgroundColor: COLORS.surface },
+  memberSortText: { fontSize: FONT_SIZE.xs, color: COLORS.textSecondary },
+  memberSortTextActive: { color: COLORS.accentDark, fontWeight: '500' },
+  memberIdleRow: { backgroundColor: COLORS.bgAlt },
+  memberPendingRow: {
+    backgroundColor: COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: COLORS.borderSubtle,
+  },
+  memberPendingTitle: { fontSize: FONT_SIZE.md, fontWeight: '500', color: COLORS.textSecondary },
 
   drillPanel: {
     backgroundColor: COLORS.surface,

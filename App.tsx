@@ -8,6 +8,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AppProvider, useApp } from './src/core/context';
 import { SyncProvider } from './src/core/sync';
 import { FamilyLedgerBanner } from './src/components/FamilyLedgerBanner';
+import { LedgerBar } from './src/components/LedgerBar';
 import { SyncBanner } from './src/components/SyncBanner';
 import { TabBar, type TabKey } from './src/components/TabBar';
 import { COLORS, FONT_SIZE, SPACING } from './src/constants/theme';
@@ -58,6 +59,8 @@ function Root(): React.JSX.Element {
       <SyncBanner />
       {/* 对方建了家庭账本：只提示不自动切，自动切会让人记错账本 */}
       <FamilyLedgerBanner />
+      {/* 主流程常驻当前账本标识，避免把家用记进个人账本（反之亦然）；「我的」已有完整账本卡片 */}
+      {tab !== 'manage' && <LedgerBar />}
       <View style={styles.body}>
         {tab === 'home' && (
           <LedgerScreen

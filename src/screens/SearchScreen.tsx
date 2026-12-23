@@ -5,10 +5,11 @@ import { TransactionRow } from '../components/TransactionRow';
 import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
 import { useApp } from '../core/context';
 import { dateLabel } from '../domain/date';
+import { memberShortName } from '../domain/members';
 import { formatCents } from '../domain/money';
 import { searchTransactions } from '../domain/search';
 import { groupByDay, type DayGroup } from '../domain/stats';
-import type { Account, Category, Transaction } from '../domain/types';
+import type { Account, Category, MemberProfile, Transaction } from '../domain/types';
 
 export interface SearchScreenProps {
   onClose: () => void;
@@ -29,12 +30,16 @@ export function SearchScreen({ onClose, onEdit }: SearchScreenProps): React.JSX.
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [categories, setCategories] = useState<Map<string, Category>>(new Map());
   const [accounts, setAccounts] = useState<Map<string, Account>>(new Map());
+  const [profiles, setProfiles] = useState<MemberProfile[]>([]);
+  const [isFamilyLedger, setIsFamilyLedger] = useState(false);
 
   useEffect(() => {
     if (repos === null || ledgerUuid === null) return;
     setTransactions(repos.listTransactions(ledgerUuid));
     setCategories(new Map(repos.listCategories(ledgerUuid).map((c) => [c.uuid, c])));
     setAccounts(new Map(repos.listAccounts(ledgerUuid).map((a) => [a.uuid, a])));
+    setProfiles(repos.listMemberProfiles());
+    setIsFamilyLedger(repos.getLedger(ledgerUuid)?.type === 'family');
   }, [repos, ledgerUuid, refreshTick]);
 
   /** 参与匹配的文本：主分类名、子分类名、备注 */
@@ -91,13 +96,16 @@ export function SearchScreen({ onClose, onEdit }: SearchScreenProps): React.JSX.
             }
             account={accounts.get(tx.accountUuid) ?? null}
             toAccount={tx.toAccountUuid === null ? null : (accounts.get(tx.toAccountUuid) ?? null)}
+            recorderName={
+              isFamilyLedger ? memberShortName(tx.createdBy, member, profiles) : null
+            }
             onPress={() => onEdit(tx)}
             onLongPress={() => handleDelete(tx)}
           />
         ))}
       </View>
     ),
-    [categories, accounts, handleDelete, onEdit],
+    [categories, accounts, isFamilyLedger, member, profiles, handleDelete, onEdit],
   );
 
   const trimmed = keyword.trim();
