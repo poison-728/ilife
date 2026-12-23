@@ -8,6 +8,21 @@
 
 import type { Member, MemberProfile, Transaction } from './types';
 
+/** 昵称上限，和首次启动输入框的 maxLength 保持一致 */
+export const MEMBER_NICKNAME_MAX = 12;
+
+/**
+ * 校验并规整成员昵称。
+ *
+ * 昵称只是显示名，不参与身份识别；这里只去掉首尾空白并限制长度。
+ * 空白或超长返回 null，调用方据此给出提示。
+ */
+export function normalizeMemberNickname(raw: string): string | null {
+  const nickname = raw.trim();
+  if (nickname === '' || nickname.length > MEMBER_NICKNAME_MAX) return null;
+  return nickname;
+}
+
 export interface MemberDisplay {
   memberId: string;
   /** 能显示的名字；查不到资料时是「成员 + ID 前 8 位」 */

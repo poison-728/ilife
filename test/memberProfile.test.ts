@@ -58,6 +58,8 @@ class NodeSqliteDriver implements SqliteDriver {
     } catch (error) {
       this.db.exec('ROLLBACK');
       throw error;
+    } finally {
+      this.depth -= 1;
     }
   }
 }
@@ -246,6 +248,131 @@ describe('成员资料：走同步链路', () => {
 
     const repo = new Repositories(db);
     expect(repo.getMemberProfile(MEMBER_B)?.nickname).toBe('对象');
+  });
+});
+
+describe('修改我的昵称：本机成员与同步资料一起更新', () => {
+  function seedMe(repo: Repositories, nickname = '旧名字'): void {
+    repo.saveMe({
+      id: MEMBER_A,
+      nickname,
+      avatar: '🙂',
+      isMe: true,
+      createdAt: NOW,
+    });
+  }
+
+  it('只改昵称：ID/头像/创建时间不变，保留一条资料且 updatedAt 胜过旧资料', async () => {
+    const db = new NodeSqliteDriver();
+    migrate(db);
+    const repo = new Repositories(db);
+    seedMe(repo);
+    // 模拟资料表里已有一个更晚的旧版本（例如之前同步回来的）；现在改名必须比它更新
+    repo.saveMemberProfile({
+      ...profile(MEMBER_A, '同步过的旧名', NOW + 500),
+      avatar: '🐰',
+    });
+
+    const updated = repo.renameMyMember(MEMBER_A, '  新苗  ', NOW);
+
+    expect(updated).toEqual({
+      id: MEMBER_A,
+      nickname: '新苗',
+      avatar: '🙂',
+      isMe: true,
+      createdAt: NOW,
+    });
+    expect(repo.getMe()).toEqual(updated);
+    const savedProfile = repo.getMemberProfile(MEMBER_A);
+    expect(savedProfile?.nickname).toBe('新苗');
+    expect(savedProfile?.updatedAt).toBe(NOW + 501);
+    expect(savedProfile?.avatar).toBe('🐰');
+    expect(savedProfile?.deletedAt).toBeNull();
+    expect(repo.listMemberProfiles()).toHaveLength(1);
+
+    // 同步存储读到的也是这份可推送的新资料
+    const synced = await new SqliteSyncStore(db).readAll('memberProfiles');
+    expect(synced).toHaveLength(1);
+    expect((synced[0] as MemberProfile).nickname).toBe('新苗');
+    expect((synced[0] as MemberProfile).updatedAt).toBe(NOW + 501);
+  });
+
+  it('连续改名（包括同一毫秒）updatedAt 也严格递增', () => {
+    const db = new NodeSqliteDriver();
+    migrate(db);
+    const repo = new Repositories(db);
+    seedMe(repo);
+
+    repo.renameMyMember(MEMBER_A, '第一次', NOW);
+    const first = repo.getMemberProfile(MEMBER_A)?.updatedAt;
+    repo.renameMyMember(MEMBER_A, '第二次', NOW);
+    const second = repo.getMemberProfile(MEMBER_A)?.updatedAt;
+    repo.renameMyMember(MEMBER_A, '第三次', NOW - 100000);
+    const third = repo.getMemberProfile(MEMBER_A)?.updatedAt;
+
+    expect(first).toBe(NOW);
+    expect(second).toBe(NOW + 1);
+    expect(third).toBe(NOW + 2);
+    expect(repo.getMe()?.nickname).toBe('第三次');
+  });
+
+  it('资料行缺失时补建，不会只在本地改名', () => {
+    const db = new NodeSqliteDriver();
+    migrate(db);
+    const repo = new Repositories(db);
+    seedMe(repo);
+    expect(repo.getMemberProfile(MEMBER_A)).toBeNull();
+
+    expect(repo.renameMyMember(MEMBER_A, '补建名', NOW)?.nickname).toBe('补建名');
+
+    expect(repo.listMemberProfiles()).toHaveLength(1);
+    expect(repo.getMemberProfile(MEMBER_A)).toMatchObject({
+      uuid: MEMBER_A,
+      memberId: MEMBER_A,
+      nickname: '补建名',
+      updatedAt: NOW,
+      deletedAt: null,
+    });
+  });
+
+  it('空白/超长昵称或不是当前本机成员时返回 null，什么都不改', () => {
+    const db = new NodeSqliteDriver();
+    migrate(db);
+    const repo = new Repositories(db);
+    seedMe(repo);
+    repo.saveMemberProfile(profile(MEMBER_A, '旧名字', NOW));
+    repo.saveMemberProfile(profile(MEMBER_B, '对方', NOW));
+
+    expect(repo.renameMyMember(MEMBER_A, '   ', NOW + 10)).toBeNull();
+    expect(repo.renameMyMember(MEMBER_A, '一二三四五六七八九十一二三', NOW + 10)).toBeNull();
+    expect(repo.renameMyMember(MEMBER_B, '改名无效', NOW + 10)).toBeNull();
+
+    expect(repo.getMe()?.nickname).toBe('旧名字');
+    expect(repo.getMemberProfile(MEMBER_A)).toMatchObject({
+      nickname: '旧名字',
+      updatedAt: NOW,
+    });
+    expect(repo.getMemberProfile(MEMBER_B)?.nickname).toBe('对方');
+  });
+
+  it('写同步资料失败时整次改名回滚，本地不会出现只改一半', () => {
+    const db = new NodeSqliteDriver();
+    migrate(db);
+    const repo = new Repositories(db);
+    seedMe(repo);
+    repo.saveMemberProfile(profile(MEMBER_A, '旧名字', NOW));
+    db.exec(`
+      CREATE TRIGGER fail_profile_update
+      BEFORE UPDATE ON member_profiles
+      BEGIN
+        SELECT RAISE(ABORT, 'profile update failed');
+      END;
+    `);
+
+    expect(() => repo.renameMyMember(MEMBER_A, '新名字', NOW + 1)).toThrow('profile update failed');
+    expect(repo.getMe()?.nickname).toBe('旧名字');
+    expect(repo.getMemberProfile(MEMBER_A)?.nickname).toBe('旧名字');
+    expect(repo.getMemberProfile(MEMBER_A)?.updatedAt).toBe(NOW);
   });
 });
 

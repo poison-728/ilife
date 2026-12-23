@@ -13,6 +13,7 @@ import type { SqliteDriver, SqlParam } from './driver';
 import { SPECS } from './mappers';
 import type { Member, MemberProfile } from '../domain/types';
 import type { Account, Budget, Category, Goal, Ledger, Transaction } from '../domain/types';
+import { normalizeMemberNickname } from '../domain/members';
 import {
   buildFamilySplitAccount,
   derivePersonalSplitEntry,
@@ -53,6 +54,41 @@ export class Repositories {
         `INSERT INTO members (id, nickname, avatar, is_me, created_at) VALUES (?, ?, ?, 1, ?)`,
         [member.id, member.nickname, member.avatar, member.createdAt],
       );
+    });
+  }
+
+  /**
+   * 修改本机成员的昵称。
+   *
+   * 同一次事务里更新本地 members 和可同步的 member_profiles：
+   *   - 成员 ID、头像、创建时间都保持不变，不会新建成员；
+   *   - updatedAt 严格大于旧资料，确保下次同步能按 LWW 胜过旧名字；
+   *   - 本机还没有资料行（例如异常恢复的旧库）时顺手补建，避免只改了本地一半。
+   *
+   * 昵称不合法或本机成员已变化时返回 null，不写任何数据。
+   */
+  renameMyMember(memberId: string, nickname: string, now: number): Member | null {
+    const normalized = normalizeMemberNickname(nickname);
+    if (normalized === null) return null;
+
+    return this.db.transaction(() => {
+      const me = this.getMe();
+      if (me === null || me.id !== memberId) return null;
+
+      const oldProfile = this.getMemberProfile(memberId);
+      const updatedAt = Math.max(now, (oldProfile?.updatedAt ?? 0) + 1);
+      const nextMember: Member = { ...me, nickname: normalized };
+
+      this.saveMe(nextMember);
+      this.saveMemberProfile({
+        uuid: oldProfile?.uuid ?? memberId,
+        updatedAt,
+        deletedAt: null,
+        memberId,
+        nickname: normalized,
+        avatar: oldProfile?.avatar || me.avatar || '🙂',
+      });
+      return nextMember;
     });
   }
 

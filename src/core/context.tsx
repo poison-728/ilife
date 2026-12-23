@@ -36,6 +36,11 @@ export interface AppState {
   /** 首次启动：创建成员并播种默认数据 */
   createMember: (nickname: string) => void;
   /**
+   * 修改本机成员昵称（显示名），不新建成员、不改变任何历史记账人。
+   * @returns 昵称是否合法并保存成功
+   */
+  updateMyNickname: (nickname: string) => boolean;
+  /**
    * 创建家庭账本并切过去。
    *
    * 已有家庭账本时不会创建第二个（两人各记各的比没有更糟），而是直接切到已有的那个。
@@ -148,6 +153,19 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     [repos, notifyChanged],
   );
 
+  const updateMyNickname = useCallback(
+    (nickname: string): boolean => {
+      if (repos === null || member === null) return false;
+      const nextMember = repos.renameMyMember(member.id, nickname, Date.now());
+      if (nextMember === null) return false;
+
+      setMember(nextMember);
+      notifyChanged();
+      return true;
+    },
+    [repos, member, notifyChanged],
+  );
+
   const setLedgerUuid = useCallback(
     (uuid: string) => {
       setLedgerUuidState(uuid);
@@ -190,6 +208,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       repos,
       driver,
       createMember,
+      updateMyNickname,
       createFamilyLedger,
       setLedgerUuid,
       notifyChanged,
@@ -197,7 +216,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     }),
     [
       ready, error, member, ledgerUuid, refreshTick, repos, driver,
-      createMember, createFamilyLedger, setLedgerUuid, notifyChanged, reload,
+      createMember, updateMyNickname, createFamilyLedger, setLedgerUuid, notifyChanged, reload,
     ],
   );
 

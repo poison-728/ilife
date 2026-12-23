@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
 import { useApp } from '../core/context';
+import { MEMBER_NICKNAME_MAX, normalizeMemberNickname } from '../domain/members';
 
 /**
  * 首次启动：起昵称 → 创建成员 + 播种默认账本/分类/账户。
@@ -13,7 +14,7 @@ export function FirstRunScreen(): React.JSX.Element {
   const { createMember } = useApp();
   const [nickname, setNickname] = useState('');
 
-  const canSubmit = nickname.trim().length > 0;
+  const canSubmit = normalizeMemberNickname(nickname) !== null;
 
   return (
     <SafeAreaView style={styles.container}>
@@ -30,7 +31,7 @@ export function FirstRunScreen(): React.JSX.Element {
           onChangeText={setNickname}
           placeholder="例如：小明"
           placeholderTextColor={COLORS.textTertiary}
-          maxLength={12}
+          maxLength={MEMBER_NICKNAME_MAX}
           autoFocus
           returnKeyType="done"
           onSubmitEditing={() => {

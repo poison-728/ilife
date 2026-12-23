@@ -12,7 +12,11 @@ import {
   findFamilyLedger,
   normalizeLedgerName,
 } from '../domain/ledger';
-import { familyMemberDisplays } from '../domain/members';
+import {
+  MEMBER_NICKNAME_MAX,
+  familyMemberDisplays,
+  normalizeMemberNickname,
+} from '../domain/members';
 import { formatCents } from '../domain/money';
 import type {
   Account,
@@ -36,7 +40,15 @@ import { SyncSettingsScreen } from './SyncSettingsScreen';
  * 这里只放已经可用的功能，不做占位按钮——点了没反应比不显示更糟。
  */
 export function ManageScreen(): React.JSX.Element {
-  const { repos, ledgerUuid, member, refreshTick, setLedgerUuid, createFamilyLedger } = useApp();
+  const {
+    repos,
+    ledgerUuid,
+    member,
+    refreshTick,
+    setLedgerUuid,
+    createFamilyLedger,
+    updateMyNickname,
+  } = useApp();
   const { credentialsLoaded, credentials, status } = useSync();
   const [managingSubs, setManagingSubs] = useState(false);
   const [managingAccounts, setManagingAccounts] = useState(false);
@@ -49,6 +61,9 @@ export function ManageScreen(): React.JSX.Element {
   const [creatingFamily, setCreatingFamily] = useState(false);
   const [familyName, setFamilyName] = useState(DEFAULT_FAMILY_LEDGER_NAME);
   const [familyNameError, setFamilyNameError] = useState<string | null>(null);
+  const [editingNickname, setEditingNickname] = useState(false);
+  const [nicknameInput, setNicknameInput] = useState('');
+  const [nicknameError, setNicknameError] = useState<string | null>(null);
 
   const [ledger, setLedger] = useState<Ledger | null>(null);
   const [ledgers, setLedgers] = useState<Ledger[]>([]);
@@ -70,6 +85,13 @@ export function ManageScreen(): React.JSX.Element {
     setProfiles(repos.listMemberProfiles());
   }, [repos, ledgerUuid, refreshTick]);
 
+  // 从备份恢复后本机成员可能换了：退出编辑，避免把旧草稿保存到新成员上
+  useEffect(() => {
+    setEditingNickname(false);
+    setNicknameInput('');
+    setNicknameError(null);
+  }, [member?.id]);
+
   const worth = netWorth(accounts, transactions);
 
   const familyLedger = findFamilyLedger(ledgers);
@@ -87,6 +109,31 @@ export function ManageScreen(): React.JSX.Element {
     createFamilyLedger(normalized);
     setCreatingFamily(false);
     setFamilyNameError(null);
+  };
+
+  const startEditNickname = () => {
+    setNicknameInput(member?.nickname ?? '');
+    setNicknameError(null);
+    setEditingNickname(true);
+  };
+
+  const handleSaveNickname = () => {
+    const normalized = normalizeMemberNickname(nicknameInput);
+    if (normalized === null) {
+      setNicknameError(
+        nicknameInput.trim() === ''
+          ? '昵称不能为空'
+          : `昵称最多 ${MEMBER_NICKNAME_MAX} 个字`,
+      );
+      return;
+    }
+    if (!updateMyNickname(normalized)) {
+      setNicknameError('昵称保存失败，请稍后再试');
+      return;
+    }
+    setEditingNickname(false);
+    setNicknameInput('');
+    setNicknameError(null);
   };
 
   const syncSummary = !credentialsLoaded
@@ -157,7 +204,62 @@ export function ManageScreen(): React.JSX.Element {
             <Text style={styles.nickname}>{member?.nickname ?? '未命名'}</Text>
             <Text style={styles.memberSub}>记账人标识 · {member?.id.slice(0, 8) ?? '-'}</Text>
           </View>
+          {!editingNickname && (
+            <Pressable
+              style={styles.nicknameEditBtn}
+              onPress={startEditNickname}
+              disabled={member === null}
+              accessibilityRole="button"
+              accessibilityLabel="修改我的昵称"
+            >
+              <Text style={styles.nicknameEditBtnText}>修改昵称</Text>
+            </Pressable>
+          )}
         </View>
+
+        {editingNickname && (
+          <View style={styles.nicknameForm}>
+            <TextInput
+              style={styles.nicknameInput}
+              value={nicknameInput}
+              onChangeText={(value) => {
+                setNicknameInput(value);
+                if (nicknameError !== null) setNicknameError(null);
+              }}
+              placeholder="例如：小明"
+              placeholderTextColor={COLORS.textTertiary}
+              maxLength={MEMBER_NICKNAME_MAX}
+              autoFocus
+              returnKeyType="done"
+              onSubmitEditing={handleSaveNickname}
+              accessibilityLabel="新昵称"
+            />
+            <Text style={[styles.nicknameHint, nicknameError !== null && styles.nicknameError]}>
+              {nicknameError ?? `最多 ${MEMBER_NICKNAME_MAX} 个字；只改显示名，不改变已有账目的记账人和成员身份`}
+            </Text>
+            <View style={styles.nicknameActions}>
+              <Pressable
+                style={[styles.nicknameBtn, styles.nicknameBtnGhost]}
+                onPress={() => {
+                  setEditingNickname(false);
+                  setNicknameInput('');
+                  setNicknameError(null);
+                }}
+                accessibilityRole="button"
+              >
+                <Text style={styles.nicknameBtnGhostText}>取消</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.nicknameBtn, styles.nicknameBtnPrimary]}
+                onPress={handleSaveNickname}
+                accessibilityRole="button"
+                accessibilityLabel="保存新昵称"
+              >
+                <Text style={styles.nicknameBtnPrimaryText}>保存</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
       </View>
 
       {/* 账本 */}
@@ -415,6 +517,43 @@ const styles = StyleSheet.create({
   memberInfo: { flex: 1 },
   nickname: { fontSize: FONT_SIZE.xl, fontWeight: '500', color: COLORS.text },
   memberSub: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: 2 },
+  nicknameEditBtn: {
+    minHeight: MIN_TOUCH_SIZE,
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.sm,
+    marginLeft: SPACING.sm,
+  },
+  nicknameEditBtnText: { fontSize: FONT_SIZE.sm, color: COLORS.accentDark, fontWeight: '500' },
+  nicknameForm: { marginTop: SPACING.sm, paddingTop: SPACING.sm, borderTopWidth: 1, borderTopColor: COLORS.border },
+  nicknameInput: {
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: SPACING.sm,
+    height: MIN_TOUCH_SIZE,
+    fontSize: FONT_SIZE.md,
+    color: COLORS.text,
+    backgroundColor: COLORS.background,
+  },
+  nicknameHint: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: SPACING.xs, lineHeight: 18 },
+  nicknameError: { color: COLORS.expense },
+  nicknameActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: SPACING.sm,
+    marginTop: SPACING.sm,
+  },
+  nicknameBtn: {
+    height: MIN_TOUCH_SIZE,
+    paddingHorizontal: SPACING.md,
+    borderRadius: RADIUS.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nicknameBtnGhost: { backgroundColor: COLORS.bgAlt },
+  nicknameBtnGhostText: { fontSize: FONT_SIZE.sm, color: COLORS.textSecondary },
+  nicknameBtnPrimary: { backgroundColor: COLORS.accent },
+  nicknameBtnPrimaryText: { fontSize: FONT_SIZE.sm, color: COLORS.white, fontWeight: '500' },
 
   ledgerName: { fontSize: FONT_SIZE.lg, color: COLORS.text },
   ledgerSub: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: 2 },

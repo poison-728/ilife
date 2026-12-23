@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  MEMBER_NICKNAME_MAX,
   familyMemberDisplays,
   memberDisplay,
   memberShortName,
+  normalizeMemberNickname,
 } from '../src/domain/members';
 import { memberContributionsInPeriod } from '../src/domain/stats';
 import type { Member, MemberProfile, Transaction } from '../src/domain/types';
@@ -57,6 +59,22 @@ function tx(overrides: Partial<Transaction> = {}): Transaction {
 }
 
 const DECEMBER: { kind: 'month'; value: string } = { kind: 'month', value: '2026-12' };
+
+describe('成员昵称：normalizeMemberNickname', () => {
+  it('去掉首尾空白，12 个字以内可用', () => {
+    expect(normalizeMemberNickname('  小苗  ')).toBe('小苗');
+    expect(normalizeMemberNickname('小 苗')).toBe('小 苗');
+    const twelve = '一二三四五六七八九十一二';
+    expect(twelve).toHaveLength(MEMBER_NICKNAME_MAX);
+    expect(normalizeMemberNickname(twelve)).toBe(twelve);
+  });
+
+  it('空白、全空白和超过 12 个字都不合法', () => {
+    expect(normalizeMemberNickname('')).toBeNull();
+    expect(normalizeMemberNickname('   ')).toBeNull();
+    expect(normalizeMemberNickname('一二三四五六七八九十一二三')).toBeNull();
+  });
+});
 
 describe('成员显示：memberDisplay', () => {
   it('自己永远用本机昵称和头像，不被成员资料里的旧名字覆盖', () => {
