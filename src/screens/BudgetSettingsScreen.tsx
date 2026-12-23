@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 import { genUuid } from '../constants/uuid';
 import { useApp } from '../core/context';
 import { centsToYuanString, parseYuanInput } from '../domain/money';
@@ -99,7 +99,7 @@ export function BudgetSettingsScreen({ onClose }: { onClose: () => void }): Reac
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   header: {
     flexDirection: 'row',
@@ -133,3 +133,5 @@ const styles = StyleSheet.create({
   warn: { fontSize: FONT_SIZE.xs, color: COLORS.danger, marginTop: SPACING.xs },
   hint: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: SPACING.lg, lineHeight: 18 },
 });
+
+const styles = themedStyles(createThemedStyles);

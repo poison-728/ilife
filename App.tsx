@@ -7,10 +7,11 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppProvider, useApp } from './src/core/context';
 import { SyncProvider } from './src/core/sync';
+import { ThemeProvider, useTheme } from './src/core/theme';
 import { FamilyLedgerBanner } from './src/components/FamilyLedgerBanner';
 import { SyncBanner } from './src/components/SyncBanner';
 import { TabBar, type TabKey } from './src/components/TabBar';
-import { COLORS, FONT_SIZE, SPACING } from './src/constants/theme';
+import { COLORS, FONT_SIZE, SPACING, themedStyles, type ThemeColors } from './src/constants/theme';
 import type { Transaction } from './src/domain/types';
 import { DiscoverScreen } from './src/screens/DiscoverScreen';
 import { EntryScreen } from './src/screens/EntryScreen';
@@ -92,20 +93,31 @@ function Root(): React.JSX.Element {
   );
 }
 
+function ThemedApp(): React.JSX.Element {
+  const { resolved } = useTheme();
+  return (
+    <>
+      <StatusBar style={resolved === 'dark' ? 'light' : 'dark'} />
+      <Root />
+    </>
+  );
+}
+
 export default function App(): React.JSX.Element {
   return (
     <SafeAreaProvider>
       <AppProvider>
-        <SyncProvider>
-          <StatusBar style="dark" />
-          <Root />
-        </SyncProvider>
+        <ThemeProvider>
+          <SyncProvider>
+            <ThemedApp />
+          </SyncProvider>
+        </ThemeProvider>
       </AppProvider>
     </SafeAreaProvider>
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.background },
   body: { flex: 1 },
   center: {
@@ -123,3 +135,5 @@ const styles = StyleSheet.create({
   },
   errorText: { fontSize: FONT_SIZE.sm, color: COLORS.textSecondary, textAlign: 'center' },
 });
+
+const styles = themedStyles(createThemedStyles);

@@ -3,7 +3,7 @@ import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 
-import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 import { useApp } from '../core/context';
 import { BackupRepository, BackupVersionError } from '../db/backup';
 import { SCHEMA_VERSION } from '../db/schema';
@@ -251,7 +251,7 @@ export function BackupScreen({ onClose }: { onClose: () => void }): React.JSX.El
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   header: {
     flexDirection: 'row',
@@ -303,3 +303,5 @@ const styles = StyleSheet.create({
     marginTop: SPACING.sm,
   },
 });
+
+const styles = themedStyles(createThemedStyles);

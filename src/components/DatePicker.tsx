@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 import { isFutureDate, monthGrid, todayString } from '../domain/date';
 
 const WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六'];
@@ -149,7 +149,7 @@ export function DatePicker({
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   backdrop: {
     flex: 1,
     backgroundColor: COLORS.overlay,
@@ -213,3 +213,5 @@ const styles = StyleSheet.create({
   footerText: { fontSize: FONT_SIZE.md, color: COLORS.accentDark },
   footerCancel: { color: COLORS.textSecondary },
 });
+
+const styles = themedStyles(createThemedStyles);

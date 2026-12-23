@@ -6,7 +6,7 @@ import {
   accountTypeLabel,
   isLiabilityAccount,
 } from '../constants/presets';
-import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 import { useApp } from '../core/context';
 import { accountBalance, netWorth } from '../domain/balance';
 import { formatCents } from '../domain/money';
@@ -202,7 +202,7 @@ function AccountSection({
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   header: {
     flexDirection: 'row',
@@ -311,3 +311,5 @@ const styles = StyleSheet.create({
     marginTop: SPACING.sm,
   },
 });
+
+const styles = themedStyles(createThemedStyles);

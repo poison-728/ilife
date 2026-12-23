@@ -59,4 +59,30 @@ describe('UI 样式引用', () => {
 
     expect(problems).toEqual([]);
   });
+
+  it('依赖主题颜色的样式表都按浅/深两套色板生成', () => {
+    const files = [
+      join(ROOT, 'App.tsx'),
+      ...walk(join(ROOT, 'src')).filter((file) => file.endsWith('.tsx')),
+    ];
+    const problems: string[] = [];
+
+    for (const file of files) {
+      const source = readFileSync(file, 'utf8');
+      // theme.tsx 只提供上下文与调色板，本身不定义页面样式。
+      if (relative(ROOT, file).replaceAll('\\', '/') === 'src/core/theme.tsx') continue;
+      if (!source.includes('StyleSheet.create({')) continue;
+
+      const themed =
+        source.includes('const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({') &&
+        source.includes('const styles = themedStyles(createThemedStyles);');
+      if (!themed) {
+        problems.push(
+          `${relative(ROOT, file).replaceAll('\\', '/')}: 样式表仍在模块加载时静态求值，切换主题不会更新`,
+        );
+      }
+    }
+
+    expect(problems).toEqual([]);
+  });
 });

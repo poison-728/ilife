@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 
 import { DatePicker } from '../components/DatePicker';
-import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 import { genUuid } from '../constants/uuid';
 import { useApp } from '../core/context';
 import {
@@ -419,7 +419,7 @@ function GoalCard({ goal, onPress }: { goal: Goal; onPress: () => void }): React
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   header: {
     flexDirection: 'row',
@@ -572,3 +572,5 @@ const styles = StyleSheet.create({
     marginTop: SPACING.md,
   },
 });
+
+const styles = themedStyles(createThemedStyles);

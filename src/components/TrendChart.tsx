@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Circle, Line, Path, Text as SvgText } from 'react-native-svg';
 
-import { COLORS, FONT_SIZE, RADIUS, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, RADIUS, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 import { formatCents } from '../domain/money';
 import type { LinePoint } from '../domain/stats';
 
@@ -285,7 +285,7 @@ export function TrendChart({
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   wrapper: { width: '100%', alignItems: 'center' },
   touchArea: { width: '100%' },
   empty: { width: '100%', alignItems: 'center', justifyContent: 'center' },
@@ -316,3 +316,5 @@ const styles = StyleSheet.create({
   tooltipDivider: { height: 1, backgroundColor: COLORS.border, marginVertical: SPACING.xs },
   tooltipTotal: { fontSize: FONT_SIZE.sm, color: COLORS.text },
 });
+
+const styles = themedStyles(createThemedStyles);

@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { COLORS, FONT_SIZE, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 
 /**
  * 发现页：占位。
@@ -25,7 +25,7 @@ export function DiscoverScreen(): React.JSX.Element {
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: COLORS.background,
@@ -42,3 +42,5 @@ const styles = StyleSheet.create({
     lineHeight: 21,
   },
 });
+
+const styles = themedStyles(createThemedStyles);

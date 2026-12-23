@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 
 export interface NumberPadProps {
   onDigit: (digit: string) => void;
@@ -145,7 +145,7 @@ function PadKey({
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   pad: {
     backgroundColor: COLORS.surface,
     borderTopWidth: 1,
@@ -172,3 +172,5 @@ const styles = StyleSheet.create({
   keyTextDate: { fontSize: FONT_SIZE.sm, color: COLORS.textSecondary, paddingHorizontal: SPACING.xs },
   keyTextSubmit: { color: COLORS.white, fontSize: FONT_SIZE.lg },
 });
+
+const styles = themedStyles(createThemedStyles);

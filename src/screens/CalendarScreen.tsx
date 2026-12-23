@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { COLORS, FONT_SIZE, RADIUS, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, RADIUS, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 import { useApp } from '../core/context';
 import { dailyBudgetFor, monthlyBudgetStatus, type BudgetAmounts } from '../domain/budget';
 import { buildMonthCells, type DayCell } from '../domain/calendar';
@@ -164,7 +164,7 @@ function CalendarCell({ cell, isToday, onPress }: CellProps): React.JSX.Element 
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
 
   header: {
@@ -215,3 +215,5 @@ const styles = StyleSheet.create({
   legendDot: { width: 12, height: 12, borderRadius: 3, marginRight: SPACING.xs },
   legendText: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginRight: SPACING.md },
 });
+
+const styles = themedStyles(createThemedStyles);

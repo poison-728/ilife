@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 
 export type TabKey = 'home' | 'stats' | 'discover' | 'manage';
 
@@ -75,7 +75,7 @@ function TabButton({ tab, active, onPress }: TabButtonProps): React.JSX.Element 
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   bar: {
     flexDirection: 'row',
     alignItems: 'flex-end',
@@ -116,3 +116,5 @@ const styles = StyleSheet.create({
   addIcon: { fontSize: 26, color: COLORS.white, fontWeight: '400', lineHeight: 30 },
   addLabel: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: 2 },
 });
+
+const styles = themedStyles(createThemedStyles);

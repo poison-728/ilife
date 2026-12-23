@@ -4,7 +4,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useApp } from '../core/context';
 import { PieChart } from '../components/PieChart';
 import { TrendChart, type TrendDetail } from '../components/TrendChart';
-import { COLORS, FONT_SIZE, RADIUS, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, RADIUS, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 import { bySubCategoryInPeriod, subCategoriesOf } from '../domain/categories';
 import { startOfWeek, todayString } from '../domain/date';
 import { familyMemberDisplays, memberDisplay } from '../domain/members';
@@ -453,7 +453,7 @@ export function StatsScreen(): React.JSX.Element {
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   content: { padding: SPACING.md, paddingBottom: SPACING.xl },
 
@@ -636,3 +636,5 @@ const styles = StyleSheet.create({
   empty: { alignItems: 'center', paddingVertical: SPACING.xl },
   emptyText: { fontSize: FONT_SIZE.sm, color: COLORS.textTertiary },
 });
+
+const styles = themedStyles(createThemedStyles);

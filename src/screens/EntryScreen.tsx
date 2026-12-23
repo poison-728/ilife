@@ -5,7 +5,7 @@ import { useApp } from '../core/context';
 import { DatePicker } from '../components/DatePicker';
 import { NumberPad } from '../components/NumberPad';
 import { accountTypeEmoji } from '../constants/presets';
-import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 import { genUuid } from '../constants/uuid';
 import { subCategoriesOf, topLevelCategories, validateCategoryPair } from '../domain/categories';
 import { dateShortLabel, todayString } from '../domain/date';
@@ -705,7 +705,7 @@ export function EntryScreen({ editing = null, onClose }: EntryScreenProps): Reac
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   header: {
     flexDirection: 'row',
@@ -937,3 +937,5 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.pill,
   },
 });
+
+const styles = themedStyles(createThemedStyles);

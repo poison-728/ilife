@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 import { useApp } from '../core/context';
 import type { Ledger } from '../domain/types';
 
@@ -143,7 +143,7 @@ export function LedgerBar({ compact = false }: { compact?: boolean } = {}): Reac
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -268,3 +268,5 @@ const styles = StyleSheet.create({
   },
   sheetCloseText: { fontSize: FONT_SIZE.md, color: COLORS.textSecondary, fontWeight: '500' },
 });
+
+const styles = themedStyles(createThemedStyles);

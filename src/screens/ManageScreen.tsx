@@ -3,7 +3,17 @@ import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 
 
 import { useApp } from '../core/context';
 import { useSync } from '../core/sync';
-import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
+import { useTheme } from '../core/theme';
+import {
+  COLORS,
+  FONT_SIZE,
+  MIN_TOUCH_SIZE,
+  RADIUS,
+  SPACING,
+  themedStyles,
+  type ThemeColors,
+  type ThemePreference,
+} from '../constants/theme';
 import { netWorth } from '../domain/balance';
 import { effectiveGoalStatus } from '../domain/goals';
 import {
@@ -36,6 +46,12 @@ import { GoalsScreen } from './GoalsScreen';
 import { SubCategoryManageScreen } from './SubCategoryManageScreen';
 import { SyncSettingsScreen } from './SyncSettingsScreen';
 
+const THEME_OPTIONS: { key: ThemePreference; label: string }[] = [
+  { key: 'system', label: '跟随系统' },
+  { key: 'light', label: '浅色' },
+  { key: 'dark', label: '深色' },
+];
+
 /**
  * 我的：成员信息 + 当前账本 + 资产/目标入口 + 各类设置。
  *
@@ -54,6 +70,11 @@ export function ManageScreen(): React.JSX.Element {
     removeMember,
   } = useApp();
   const { credentialsLoaded, credentials, status } = useSync();
+  const {
+    preference: themePreference,
+    resolved: resolvedTheme,
+    setPreference: setThemePreference,
+  } = useTheme();
   const [managingSubs, setManagingSubs] = useState(false);
   const [managingAccounts, setManagingAccounts] = useState(false);
   const [managingSync, setManagingSync] = useState(false);
@@ -69,6 +90,7 @@ export function ManageScreen(): React.JSX.Element {
   const [nicknameInput, setNicknameInput] = useState('');
   const [nicknameError, setNicknameError] = useState<string | null>(null);
   const [choosingMember, setChoosingMember] = useState(false);
+  const [choosingTheme, setChoosingTheme] = useState(false);
 
   const [ledger, setLedger] = useState<Ledger | null>(null);
   const [ledgers, setLedgers] = useState<Ledger[]>([]);
@@ -256,6 +278,13 @@ export function ManageScreen(): React.JSX.Element {
             ? ` · 已归档 ${goals.length - activeGoals - doneGoals} 个`
             : ''
         }`;
+
+  const themeSummary =
+    themePreference === 'system'
+      ? `跟随系统 · 当前${resolvedTheme === 'dark' ? '深色' : '浅色'}`
+      : themePreference === 'dark'
+        ? '深色'
+        : '浅色';
 
   if (managingSubs) {
     return <SubCategoryManageScreen onClose={() => setManagingSubs(false)} />;
@@ -580,6 +609,50 @@ export function ManageScreen(): React.JSX.Element {
         </Pressable>
         <Pressable
           style={[styles.entry, styles.entrySpacing]}
+          onPress={() => setChoosingTheme((value) => !value)}
+          accessibilityRole="button"
+          accessibilityLabel="深浅色主题设置"
+          accessibilityState={{ expanded: choosingTheme }}
+        >
+          <View style={styles.entryBody}>
+            <Text style={styles.entryText}>深浅色主题</Text>
+            <Text style={styles.entrySub}>{themeSummary}</Text>
+          </View>
+          <Text style={styles.memberSwitchArrow}>{choosingTheme ? '收起' : '›'}</Text>
+        </Pressable>
+
+        {choosingTheme && (
+          <View style={styles.themePanel}>
+            <Text style={styles.themeHint}>
+              选择后立即生效，并记住在这台手机上；不会同步到对方设备。跟随系统时，手机切换深色模式会自动跟随。
+            </Text>
+            <View style={styles.themeOptions}>
+              {THEME_OPTIONS.map((option) => {
+                const active = themePreference === option.key;
+                return (
+                  <Pressable
+                    key={option.key}
+                    style={[styles.themeOption, active && styles.themeOptionActive]}
+                    onPress={() => setThemePreference(option.key)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`主题：${option.label}`}
+                  >
+                    <Text
+                      style={[styles.themeOptionText, active && styles.themeOptionTextActive]}
+                    >
+                      {active ? '✓ ' : ''}
+                      {option.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        )}
+
+        <Pressable
+          style={[styles.entry, styles.entrySpacing]}
           onPress={toggleChoosingMember}
           accessibilityRole="button"
           accessibilityLabel={choosingMember ? '收起成员身份切换' : '找回旧成员或切换成员身份'}
@@ -666,7 +739,7 @@ export function ManageScreen(): React.JSX.Element {
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   content: { padding: SPACING.md, paddingBottom: SPACING.xl },
 
@@ -860,6 +933,28 @@ const styles = StyleSheet.create({
   familyBtnPrimary: { backgroundColor: COLORS.accent },
   familyBtnPrimaryText: { fontSize: FONT_SIZE.sm, color: COLORS.white, fontWeight: '500' },
 
+  themePanel: {
+    marginTop: SPACING.xs,
+    padding: SPACING.md,
+    borderRadius: RADIUS.lg,
+    backgroundColor: COLORS.surface,
+  },
+  themeHint: { fontSize: FONT_SIZE.xs, color: COLORS.textSecondary, lineHeight: 18 },
+  themeOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm, marginTop: SPACING.sm },
+  themeOption: {
+    minHeight: MIN_TOUCH_SIZE,
+    paddingHorizontal: SPACING.md,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1.5,
+    borderColor: COLORS.borderSubtle,
+    backgroundColor: COLORS.bgAlt,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  themeOptionActive: { borderColor: COLORS.accent, backgroundColor: COLORS.surfaceAlt },
+  themeOptionText: { fontSize: FONT_SIZE.sm, color: COLORS.textSecondary },
+  themeOptionTextActive: { color: COLORS.accentDark, fontWeight: '600' },
+
   footer: {
     fontSize: FONT_SIZE.xs,
     color: COLORS.textTertiary,
@@ -868,3 +963,5 @@ const styles = StyleSheet.create({
     marginTop: SPACING.lg,
   },
 });
+
+const styles = themedStyles(createThemedStyles);

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { COLORS, FONT_SIZE, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 import { useSync } from '../core/sync';
 
 /**
@@ -31,11 +31,11 @@ export function SyncBanner(): React.JSX.Element | null {
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   banner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FDECEA',
+    backgroundColor: COLORS.dangerSurface,
     paddingHorizontal: SPACING.md,
     paddingVertical: SPACING.sm,
     borderBottomWidth: 1,
@@ -51,3 +51,5 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING.xs,
   },
 });
+
+const styles = themedStyles(createThemedStyles);

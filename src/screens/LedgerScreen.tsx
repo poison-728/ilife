@@ -3,7 +3,7 @@ import { Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native
 
 import { TransactionRow } from '../components/TransactionRow';
 import { LedgerBar } from '../components/LedgerBar';
-import { COLORS, FONT_SIZE, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 import { useApp } from '../core/context';
 import { addMonths, currentMonth, dateLabel, monthLabel } from '../domain/date';
 import { memberShortName } from '../domain/members';
@@ -269,7 +269,7 @@ export function LedgerScreen({ onEdit }: LedgerScreenProps): React.JSX.Element {
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
 
   header: {
@@ -323,3 +323,5 @@ const styles = StyleSheet.create({
   emptyTitle: { fontSize: FONT_SIZE.md, color: COLORS.textSecondary, marginBottom: SPACING.xs },
   emptyHint: { fontSize: FONT_SIZE.sm, color: COLORS.textTertiary },
 });
+
+const styles = themedStyles(createThemedStyles);

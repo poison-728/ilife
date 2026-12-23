@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { useApp } from '../core/context';
-import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 import { genUuid } from '../constants/uuid';
 import { subCategoriesOf, topLevelCategories } from '../domain/categories';
 import type { Category } from '../domain/types';
@@ -166,7 +166,7 @@ export function SubCategoryManageScreen({ onClose }: { onClose: () => void }): R
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   header: {
     flexDirection: 'row',
@@ -241,3 +241,5 @@ const styles = StyleSheet.create({
   addBtnDisabled: { backgroundColor: COLORS.borderSubtle },
   addBtnText: { fontSize: FONT_SIZE.md, color: COLORS.white, fontWeight: '500' },
 });
+
+const styles = themedStyles(createThemedStyles);

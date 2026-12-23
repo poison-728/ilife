@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { TransactionRow } from '../components/TransactionRow';
-import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 import { useApp } from '../core/context';
 import { dateLabel } from '../domain/date';
 import { memberShortName } from '../domain/members';
@@ -191,7 +191,7 @@ export function SearchScreen({ onClose, onEdit }: SearchScreenProps): React.JSX.
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
 
   searchBar: {
@@ -234,3 +234,5 @@ const styles = StyleSheet.create({
   emptyText: { fontSize: FONT_SIZE.md, color: COLORS.textSecondary },
   emptyHint: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: SPACING.xs },
 });
+
+const styles = themedStyles(createThemedStyles);

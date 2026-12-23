@@ -2,7 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { G, Path } from 'react-native-svg';
 
-import { COLORS, FONT_SIZE, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 
 export interface PieSlice {
   key: string;
@@ -146,7 +146,7 @@ function circlePath(cx: number, cy: number, r: number): string {
   ].join(' ');
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   empty: { alignItems: 'center', justifyContent: 'center' },
   emptyText: { fontSize: FONT_SIZE.sm, color: COLORS.textTertiary },
 
@@ -170,3 +170,5 @@ const styles = StyleSheet.create({
   legendLabel: { fontSize: FONT_SIZE.sm, color: COLORS.text },
   legendPercent: { fontSize: FONT_SIZE.sm, color: COLORS.textSecondary, marginLeft: SPACING.xs },
 });
+
+const styles = themedStyles(createThemedStyles);

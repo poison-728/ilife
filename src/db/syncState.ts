@@ -14,6 +14,7 @@ import type { EtagCache } from '../sync/types';
 const LAST_SYNCED_AT = 'last_synced_at';
 const CURRENT_LEDGER = 'current_ledger_uuid';
 const DISMISSED_FAMILY = 'dismissed_family_ledgers';
+const THEME_PREFERENCE = 'theme_preference';
 
 export class SqliteEtagCache implements EtagCache {
   constructor(private readonly db: SqliteDriver) {}
@@ -117,6 +118,26 @@ export class SyncMeta {
       `INSERT INTO sync_meta (key, value) VALUES (?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
       [DISMISSED_FAMILY, JSON.stringify([...current, uuid])],
+    );
+  }
+
+  /**
+   * 本机外观偏好。存在这里而不是同步实体里：它是每台手机的显示选择，
+   * 不应在两台设备间互相覆盖，也不进入账本导出。
+   */
+  getThemePreference(): string | null {
+    const row = this.db.get<{ value: string }>(
+      `SELECT value FROM sync_meta WHERE key = ?`,
+      [THEME_PREFERENCE],
+    );
+    return row === null ? null : row.value;
+  }
+
+  setThemePreference(value: string): void {
+    this.db.run(
+      `INSERT INTO sync_meta (key, value) VALUES (?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      [THEME_PREFERENCE, value],
     );
   }
 }

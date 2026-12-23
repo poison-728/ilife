@@ -18,7 +18,7 @@ import {
   accountTypeLabel,
   type AccountTypeInfo,
 } from '../constants/presets';
-import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 import { genUuid } from '../constants/uuid';
 import { accountBalance } from '../domain/balance';
 import { centsToYuanString, formatCents, parseYuanInput } from '../domain/money';
@@ -311,7 +311,7 @@ export function AccountManageScreen({ onClose }: { onClose: () => void }): React
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   header: {
     flexDirection: 'row',
@@ -418,3 +418,5 @@ const styles = StyleSheet.create({
   },
   deleteText: { fontSize: FONT_SIZE.md, color: COLORS.danger },
 });
+
+const styles = themedStyles(createThemedStyles);

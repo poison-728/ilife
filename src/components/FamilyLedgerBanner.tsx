@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { COLORS, FONT_SIZE, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 import { useApp } from '../core/context';
 import { SyncMeta } from '../db/syncState';
 import { findNewFamilyLedger } from '../domain/ledger';
@@ -55,7 +55,7 @@ export function FamilyLedgerBanner(): React.JSX.Element | null {
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   banner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -80,3 +80,5 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING.xs,
   },
 });
+
+const styles = themedStyles(createThemedStyles);

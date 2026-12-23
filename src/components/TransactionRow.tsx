@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 import { formatCents } from '../domain/money';
 import { isDerivedSplitTransaction } from '../domain/split';
 import type { Account, Category, Transaction } from '../domain/types';
@@ -125,7 +125,7 @@ export function TransactionRow({
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -191,3 +191,5 @@ const styles = StyleSheet.create({
   amountIncome: { color: COLORS.income },
   amountExpense: { color: COLORS.expense },
 });
+
+const styles = themedStyles(createThemedStyles);

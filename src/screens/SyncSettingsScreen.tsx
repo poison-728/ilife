@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 
-import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 import { useSync } from '../core/sync';
 import { DEFAULT_WEBDAV_URL } from '../sync/credentials';
 import { parseSyncShare, serializeSyncShare, SYNC_SHARE_PREFIX } from '../sync/share';
@@ -388,7 +388,7 @@ export function SyncSettingsScreen({ onClose }: { onClose: () => void }): React.
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   header: {
     flexDirection: 'row',
@@ -520,3 +520,5 @@ const styles = StyleSheet.create({
     marginTop: SPACING.sm,
   },
 });
+
+const styles = themedStyles(createThemedStyles);

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants/theme';
+import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING, themedStyles, type ThemeColors } from '../constants/theme';
 import { useApp } from '../core/context';
 import { MEMBER_NICKNAME_MAX, normalizeMemberNickname } from '../domain/members';
 
@@ -55,7 +55,7 @@ export function FirstRunScreen(): React.JSX.Element {
   );
 }
 
-const styles = StyleSheet.create({
+const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   content: {
     flex: 1,
@@ -106,3 +106,5 @@ const styles = StyleSheet.create({
 });
 
 export const TOUCH_MIN = MIN_TOUCH_SIZE;
+
+const styles = themedStyles(createThemedStyles);
