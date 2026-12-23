@@ -8,6 +8,7 @@ import { dateLabel } from '../domain/date';
 import { memberShortName } from '../domain/members';
 import { formatCents } from '../domain/money';
 import { searchTransactions } from '../domain/search';
+import { isDerivedSplitTransaction } from '../domain/split';
 import { groupByDay, type DayGroup } from '../domain/stats';
 import type { Account, Category, MemberProfile, Transaction } from '../domain/types';
 
@@ -57,9 +58,31 @@ export function SearchScreen({ onClose, onEdit }: SearchScreenProps): React.JSX.
     [transactions, keyword, textsOf],
   );
 
+  const showDerivedNotice = useCallback(() => {
+    Alert.alert(
+      '家庭分摊记录',
+      '这笔账由家庭支出自动生成。请切换到家庭账本修改或删除原支出，这里的记录会自动跟着更新。',
+    );
+  }, []);
+
+  const handlePress = useCallback(
+    (tx: Transaction) => {
+      if (isDerivedSplitTransaction(tx)) {
+        showDerivedNotice();
+        return;
+      }
+      onEdit(tx);
+    },
+    [onEdit, showDerivedNotice],
+  );
+
   const handleDelete = useCallback(
     (tx: Transaction) => {
       if (repos === null || member === null) return;
+      if (isDerivedSplitTransaction(tx)) {
+        showDerivedNotice();
+        return;
+      }
       Alert.alert('删除这笔账？', `${formatCents(tx.amount)} · ${tx.note || '无备注'}`, [
         { text: '取消', style: 'cancel' },
         {
@@ -72,7 +95,7 @@ export function SearchScreen({ onClose, onEdit }: SearchScreenProps): React.JSX.
         },
       ]);
     },
-    [repos, member, notifyChanged],
+    [repos, member, notifyChanged, showDerivedNotice],
   );
 
   const renderItem = useCallback(
@@ -99,13 +122,18 @@ export function SearchScreen({ onClose, onEdit }: SearchScreenProps): React.JSX.
             recorderName={
               isFamilyLedger ? memberShortName(tx.createdBy, member, profiles) : null
             }
-            onPress={() => onEdit(tx)}
+            payerName={
+              isFamilyLedger && tx.paidByMemberId != null && tx.paidByMemberId !== ''
+                ? memberShortName(tx.paidByMemberId, member, profiles)
+                : null
+            }
+            onPress={() => handlePress(tx)}
             onLongPress={() => handleDelete(tx)}
           />
         ))}
       </View>
     ),
-    [categories, accounts, isFamilyLedger, member, profiles, handleDelete, onEdit],
+    [categories, accounts, isFamilyLedger, member, profiles, handleDelete, handlePress],
   );
 
   const trimmed = keyword.trim();

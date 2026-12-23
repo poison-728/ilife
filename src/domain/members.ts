@@ -81,6 +81,10 @@ export function familyMemberDisplays(
   for (const tx of transactions) {
     if (tx.createdBy !== '') ids.add(tx.createdBy);
     if (tx.updatedBy !== '') ids.add(tx.updatedBy);
+    if (tx.paidByMemberId != null && tx.paidByMemberId !== '') ids.add(tx.paidByMemberId);
+    for (const share of tx.splitShares ?? []) {
+      if (share.memberId !== '') ids.add(share.memberId);
+    }
   }
   return Array.from(ids, (id) => memberDisplay(id, self, profiles));
 }

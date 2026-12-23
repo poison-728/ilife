@@ -334,7 +334,7 @@ export function StatsScreen(): React.JSX.Element {
             })}
           </View>
 
-          {/* 成员贡献：家庭账本只要本期有记录就显示，没记账的成员补 0 行 */}
+          {/* 成员贡献：家庭账本始终展示，没记账的成员补 0 行；口径按记账人全额 */}
           {isFamilyLedger && (
             <View style={styles.section}>
               <View style={styles.memberHeader}>
@@ -364,6 +364,9 @@ export function StatsScreen(): React.JSX.Element {
                   ))}
                 </View>
               </View>
+              <Text style={styles.memberHint}>
+                按记账人统计家庭账本全额；AA 后各自承担的份额，在个人账本统计里。
+              </Text>
               {memberStats.map((stat) => {
                 const display =
                   memberDisplays.get(stat.memberId) ??
@@ -571,6 +574,12 @@ const styles = StyleSheet.create({
     marginBottom: SPACING.sm,
   },
   memberTitle: { fontSize: FONT_SIZE.md, fontWeight: '600', color: COLORS.text },
+  memberHint: {
+    fontSize: FONT_SIZE.xs,
+    color: COLORS.textTertiary,
+    lineHeight: 18,
+    marginBottom: SPACING.sm,
+  },
   memberSortTabs: {
     flexDirection: 'row',
     gap: 2,

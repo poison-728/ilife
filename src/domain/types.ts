@@ -13,6 +13,12 @@ export type TransactionType = 'expense' | 'income' | 'transfer';
 export type CategoryKind = 'expense' | 'income';
 export type GoalStatus = 'active' | 'done' | 'archived';
 
+/** 一笔家庭支出里某个成员承担的份额；金额为整数「分」 */
+export interface SplitShare {
+  memberId: string;
+  amount: number;
+}
+
 export interface Ledger extends SyncEntity {
   type: LedgerType;
   /** 个人账本必填；家庭账本为 null */
@@ -64,6 +70,21 @@ export interface Transaction extends SyncEntity {
   createdBy: string;
   updatedBy: string;
   createdAt: number;
+  /**
+   * 家庭支出：谁实际付的钱。独立于 `createdBy`（谁记的账）。
+   * 旧数据和未分摊支出为 null / undefined。
+   */
+  paidByMemberId?: string | null;
+  /**
+   * 家庭支出：各成员承担的整数分金额，总和必须等于 amount。
+   * null / undefined 表示不分摊，不会进入任何人的个人账本。
+   */
+  splitShares?: SplitShare[] | null;
+  /**
+   * 只读派生条目标记，仅用于个人账本展示，不落库也不同步。
+   * 有值时表示这条是由该 uuid 的家庭支出按比例派生出来的。
+   */
+  derivedFromTransactionUuid?: string | null;
 }
 
 export interface Goal extends SyncEntity {

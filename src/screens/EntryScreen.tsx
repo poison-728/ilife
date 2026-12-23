@@ -9,7 +9,9 @@ import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants
 import { genUuid } from '../constants/uuid';
 import { subCategoriesOf, topLevelCategories, validateCategoryPair } from '../domain/categories';
 import { dateShortLabel, todayString } from '../domain/date';
+import { familyMemberDisplays, type MemberDisplay } from '../domain/members';
 import { evaluateAmountExpression, formatCents } from '../domain/money';
+import { isValidSplitPayer, splitBySelfPercent, splitEqually } from '../domain/split';
 import type { Account, Category, Ledger, Transaction, TransactionType } from '../domain/types';
 
 const TYPE_OPTIONS: { key: TransactionType; label: string }[] = [
@@ -19,6 +21,28 @@ const TYPE_OPTIONS: { key: TransactionType; label: string }[] = [
 ];
 
 const MAX_SUB_NAME_LENGTH = 12;
+
+/** 两人家庭账本的分摊方式；每笔都可以单独选择是否启用 */
+type SplitMode = 'equal' | 'selfAll' | 'otherAll';
+
+const SPLIT_MODE_OPTIONS: { key: SplitMode; label: string }[] = [
+  { key: 'equal', label: '平分' },
+  { key: 'selfAll', label: '我全承担' },
+  { key: 'otherAll', label: '对方全承担' },
+];
+
+function initialSplitMode(
+  editing: Transaction | null,
+  selfMemberId: string | undefined,
+): SplitMode {
+  const shares = editing?.splitShares;
+  if (!Array.isArray(shares) || selfMemberId === undefined) return 'equal';
+  const selfShare = shares.find((share) => share.memberId === selfMemberId);
+  if (selfShare === undefined) return 'equal';
+  if (selfShare.amount === 0) return 'otherAll';
+  if (selfShare.amount === editing?.amount) return 'selfAll';
+  return 'equal';
+}
 
 export interface EntryScreenProps {
   /** 传入则为编辑模式；不传为新增 */
@@ -58,6 +82,17 @@ export function EntryScreen({ editing = null, onClose }: EntryScreenProps): Reac
   const [showSubInput, setShowSubInput] = useState(false);
   const [newSubName, setNewSubName] = useState('');
   const [toast, setToast] = useState<string | null>(null);
+  /** 仅家庭账本的支出可选启用 AA 分摊；普通支出保持原流程 */
+  const [splitEnabled, setSplitEnabled] = useState(
+    editing !== null && Array.isArray(editing.splitShares) && editing.splitShares.length > 0,
+  );
+  const [splitMode, setSplitMode] = useState<SplitMode>(() =>
+    initialSplitMode(editing, member?.id),
+  );
+  const [paidByMemberId, setPaidByMemberId] = useState<string | null>(
+    editing?.paidByMemberId ?? null,
+  );
+  const [familyMembers, setFamilyMembers] = useState<MemberDisplay[]>([]);
   /**
    * 系统键盘是否已弹出。
    *
@@ -80,9 +115,15 @@ export function EntryScreen({ editing = null, onClose }: EntryScreenProps): Reac
     if (repos === null || ledgerUuid === null) return;
     const cats = repos.listCategories(ledgerUuid);
     const accs = repos.listAccounts(ledgerUuid);
+    const currentLedger = repos.getLedger(ledgerUuid);
     setCategories(cats);
     setAccounts(accs);
-    setLedger(repos.getLedger(ledgerUuid));
+    setLedger(currentLedger);
+    setFamilyMembers(
+      currentLedger?.type === 'family'
+        ? familyMemberDisplays(repos.listTransactions(ledgerUuid), repos.listMemberProfiles(), member)
+        : [],
+    );
 
     // 切换账本/类型后原选择可能失效，重置到首个可用项
     const kind = type === 'income' ? 'income' : 'expense';
@@ -90,7 +131,7 @@ export function EntryScreen({ editing = null, onClose }: EntryScreenProps): Reac
     setCategoryUuid((prev) => (usable.some((c) => c.uuid === prev) ? prev : (usable[0]?.uuid ?? null)));
     setAccountUuid((prev) => (accs.some((a) => a.uuid === prev) ? prev : (accs[0]?.uuid ?? null)));
     setToAccountUuid((prev) => (accs.some((a) => a.uuid === prev) ? prev : (accs[1]?.uuid ?? null)));
-  }, [repos, ledgerUuid, refreshTick, type]);
+  }, [repos, ledgerUuid, refreshTick, type, member]);
 
   /** 主类别网格只显示顶级分类；子标签单独一行 */
   const visibleCategories = useMemo(
@@ -120,6 +161,54 @@ export function EntryScreen({ editing = null, onClose }: EntryScreenProps): Reac
   const amountCents = useMemo(() => evaluateAmountExpression(expression), [expression]);
   const amountValid = amountCents !== null && amountCents > 0;
 
+  const selfDisplay = useMemo(
+    () => familyMembers.find((display) => display.isSelf) ?? null,
+    [familyMembers],
+  );
+  const otherDisplay = useMemo(
+    () => familyMembers.find((display) => !display.isSelf) ?? null,
+    [familyMembers],
+  );
+  /** 两位成员都已识别时，才允许设置分摊；对方未同步昵称但历史账目里有 ID 也足够 */
+  const splitAvailable =
+    type === 'expense' &&
+    ledger?.type === 'family' &&
+    selfDisplay !== null &&
+    otherDisplay !== null;
+  const splitActive = splitAvailable && splitEnabled;
+
+  const splitShares = useMemo(() => {
+    if (!splitActive || !amountValid || amountCents === null || !splitAvailable) return null;
+    if (selfDisplay === null || otherDisplay === null) return null;
+    if (splitMode === 'equal') {
+      // 按成员 ID 排序后再分，保证两台手机各自打开编辑页时，平分余下的 1 分不会跟着“谁是本机”换人。
+      return splitEqually(amountCents, [selfDisplay.memberId, otherDisplay.memberId].sort());
+    }
+    return splitBySelfPercent(
+      amountCents,
+      selfDisplay.memberId,
+      otherDisplay.memberId,
+      splitMode === 'selfAll' ? 100 : 0,
+    );
+  }, [splitActive, amountValid, amountCents, splitAvailable, selfDisplay, otherDisplay, splitMode]);
+
+  // 首次启用分摊、或同步后成员列表变化时，保证付款人仍是当前两位成员之一。
+  useEffect(() => {
+    if (!splitActive || selfDisplay === null || otherDisplay === null) return;
+    if (paidByMemberId !== selfDisplay.memberId && paidByMemberId !== otherDisplay.memberId) {
+      setPaidByMemberId(selfDisplay.memberId);
+    }
+  }, [splitActive, selfDisplay, otherDisplay, paidByMemberId]);
+
+  const handleToggleSplit = useCallback(() => {
+    if (!splitAvailable || selfDisplay === null) return;
+    const next = !splitEnabled;
+    setSplitEnabled(next);
+    if (next && (paidByMemberId === null || paidByMemberId === '')) {
+      setPaidByMemberId(selfDisplay.memberId);
+    }
+  }, [splitAvailable, selfDisplay, splitEnabled, paidByMemberId]);
+
   const pairError = useMemo(
     () => validateCategoryPair(categoryUuid, subCategoryUuid, categories),
     [categoryUuid, subCategoryUuid, categories],
@@ -129,11 +218,15 @@ export function EntryScreen({ editing = null, onClose }: EntryScreenProps): Reac
   const needsCategory = type !== 'transfer';
   const subValid = !needsCategory || subCategoryUuid !== null;
 
+  const splitValid =
+    !splitActive || (splitShares !== null && isValidSplitPayer(splitShares, paidByMemberId));
+
   const canSubmit =
     amountValid &&
     accountUuid !== null &&
     pairError === null &&
     subValid &&
+    splitValid &&
     (type === 'transfer' ? toAccountUuid !== null && toAccountUuid !== accountUuid : categoryUuid !== null);
 
   const showToast = useCallback((message: string) => {
@@ -203,6 +296,12 @@ export function EntryScreen({ editing = null, onClose }: EntryScreenProps): Reac
     if (repos === null || ledgerUuid === null || member === null) return;
     if (!canSubmit || amountCents === null) return;
 
+    const useSplit = splitActive && type === 'expense' && ledger?.type === 'family';
+    const sharesForSave = useSplit ? splitShares : null;
+    if (useSplit && (sharesForSave === null || !isValidSplitPayer(sharesForSave, paidByMemberId))) {
+      return;
+    }
+
     const now = Date.now();
     const tx: Transaction = {
       // 编辑时沿用原 uuid：saveTransaction 按 uuid 覆盖，不会产生重复记录
@@ -221,6 +320,8 @@ export function EntryScreen({ editing = null, onClose }: EntryScreenProps): Reac
       createdBy: editing?.createdBy ?? member.id,
       updatedBy: member.id,
       createdAt: editing?.createdAt ?? now,
+      paidByMemberId: useSplit ? paidByMemberId : null,
+      splitShares: sharesForSave,
     };
 
     repos.saveTransaction(tx);
@@ -235,6 +336,7 @@ export function EntryScreen({ editing = null, onClose }: EntryScreenProps): Reac
   }, [
     repos, ledgerUuid, member, canSubmit, amountCents, editing, accountUuid,
     toAccountUuid, categoryUuid, subCategoryUuid, type, occurredOn, note,
+    splitActive, ledger, splitShares, paidByMemberId,
     notifyChanged, showToast, onClose,
   ]);
 
@@ -413,6 +515,120 @@ export function EntryScreen({ editing = null, onClose }: EntryScreenProps): Reac
             </View>
           </View>
         )}
+
+        {/* 家庭账本专属：可选 AA 分摊。普通个人账本完全不显示这一块 */}
+        {type === 'expense' && ledger?.type === 'family' && (
+          <View style={styles.section}>
+            <View style={styles.splitHeader}>
+              <View style={styles.splitHeaderText}>
+                <Text style={styles.splitTitle}>家庭分摊</Text>
+                <Text style={styles.splitIntro}>可选 · 按各自承担的份额记入个人账本</Text>
+              </View>
+              <Pressable
+                style={[
+                  styles.splitToggle,
+                  splitEnabled && styles.splitToggleActive,
+                  !splitAvailable && styles.splitToggleDisabled,
+                ]}
+                onPress={handleToggleSplit}
+                disabled={!splitAvailable}
+                accessibilityRole="switch"
+                accessibilityLabel="家庭分摊"
+                accessibilityState={{ checked: splitEnabled, disabled: !splitAvailable }}
+              >
+                <Text
+                  style={[
+                    styles.splitToggleText,
+                    splitEnabled && styles.splitToggleTextActive,
+                    !splitAvailable && styles.splitToggleTextDisabled,
+                  ]}
+                >
+                  {splitEnabled ? '已启用' : '启用'}
+                </Text>
+              </Pressable>
+            </View>
+
+            {selfDisplay === null || otherDisplay === null ? (
+              <Text style={styles.splitHint}>
+                另一位家庭成员同步后，就可以选择谁付钱、两人怎么分。
+              </Text>
+            ) : splitEnabled ? (
+              <>
+                <Text style={styles.splitLabel}>谁付的钱</Text>
+                <View style={styles.chipRow}>
+                  {[selfDisplay, otherDisplay].map((display) => {
+                    const selected = paidByMemberId === display.memberId;
+                    return (
+                      <Pressable
+                        key={display.memberId}
+                        style={[styles.chip, selected && styles.chipActive]}
+                        onPress={() => setPaidByMemberId(display.memberId)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        accessibilityLabel={`${display.nickname}付的钱`}
+                      >
+                        <Text style={[styles.chipText, selected && styles.chipTextActive]}>
+                          {display.avatar} {display.isSelf ? '你' : display.nickname}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                <Text style={styles.splitLabel}>怎么分</Text>
+                <View style={styles.splitModeRow}>
+                  {SPLIT_MODE_OPTIONS.map((opt) => {
+                    const selected = splitMode === opt.key;
+                    return (
+                      <Pressable
+                        key={opt.key}
+                        style={[styles.splitModeChip, selected && styles.chipActive]}
+                        onPress={() => setSplitMode(opt.key)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                      >
+                        <Text style={[styles.chipText, selected && styles.chipTextActive]}>
+                          {opt.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                {amountCents !== null && amountValid && splitShares !== null ? (
+                  <View style={styles.splitPreview}>
+                    {splitShares.map((share) => {
+                      const display =
+                        share.memberId === selfDisplay.memberId ? selfDisplay : otherDisplay;
+                      return (
+                        <View key={share.memberId} style={styles.splitShareRow}>
+                          <Text style={styles.splitShareName} numberOfLines={1}>
+                            {display.avatar} {display.isSelf ? '你' : display.nickname}承担
+                          </Text>
+                          <Text style={styles.splitShareAmount}>{formatCents(share.amount)}</Text>
+                        </View>
+                      );
+                    })}
+                    {splitMode === 'equal' &&
+                      splitShares.length === 2 &&
+                      splitShares[0]!.amount !== splitShares[1]!.amount && (
+                        <Text style={styles.splitRounding}>
+                          平分除不尽的 1 分已按成员顺序补齐，两边承担金额仍合计为总额。
+                        </Text>
+                      )}
+                    <Text style={styles.splitNote}>
+                      家庭账本仍按 {formatCents(amountCents)} 记一笔；各人的份额会自动出现在自己的个人账本「家庭分摊」中，无需再记。
+                    </Text>
+                  </View>
+                ) : (
+                  <Text style={styles.splitHint}>填好金额后，这里会显示各自承担的金额。</Text>
+                )}
+              </>
+            ) : (
+              <Text style={styles.splitHint}>启用后可以选择谁付的钱、两人各承担多少。</Text>
+            )}
+          </View>
+        )}
       </ScrollView>
 
       {/* ④ 金额 + ⑥ 备注（固定在底部，键盘之上） */}
@@ -537,6 +753,71 @@ const styles = StyleSheet.create({
   ledgerHintTagFamily: { backgroundColor: COLORS.accent },
   ledgerHintTagText: { fontSize: FONT_SIZE.xs, color: COLORS.textSecondary },
   ledgerHintTagTextFamily: { color: COLORS.white, fontWeight: '500' },
+
+  splitHeader: { flexDirection: 'row', alignItems: 'center', gap: SPACING.sm },
+  splitHeaderText: { flex: 1 },
+  splitTitle: { fontSize: FONT_SIZE.sm, fontWeight: '500', color: COLORS.textSecondary },
+  splitIntro: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: 2 },
+  splitToggle: {
+    minHeight: MIN_TOUCH_SIZE,
+    paddingHorizontal: SPACING.md,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.bgAlt,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  splitToggleActive: { backgroundColor: COLORS.accent },
+  splitToggleDisabled: { opacity: 0.45 },
+  splitToggleText: { fontSize: FONT_SIZE.xs, fontWeight: '500', color: COLORS.accentDark },
+  splitToggleTextActive: { color: COLORS.white },
+  splitToggleTextDisabled: { color: COLORS.textTertiary },
+  splitHint: {
+    fontSize: FONT_SIZE.xs,
+    color: COLORS.textTertiary,
+    lineHeight: 18,
+    marginTop: SPACING.sm,
+  },
+  splitLabel: {
+    fontSize: FONT_SIZE.sm,
+    color: COLORS.textSecondary,
+    marginTop: SPACING.md,
+    marginBottom: SPACING.sm,
+  },
+  splitModeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: SPACING.sm },
+  splitModeChip: {
+    paddingHorizontal: SPACING.md,
+    height: 36,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+  },
+  splitPreview: {
+    marginTop: SPACING.sm,
+    padding: SPACING.sm,
+    borderRadius: RADIUS.sm,
+    backgroundColor: COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+  },
+  splitShareRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+    marginBottom: SPACING.xs,
+  },
+  splitShareName: { flex: 1, fontSize: FONT_SIZE.sm, color: COLORS.text },
+  splitShareAmount: { fontSize: FONT_SIZE.md, fontWeight: '600', color: COLORS.accentDark },
+  splitRounding: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, lineHeight: 18 },
+  splitNote: {
+    fontSize: FONT_SIZE.xs,
+    color: COLORS.textTertiary,
+    lineHeight: 18,
+    marginTop: SPACING.xs,
+  },
 
   scroll: { flex: 1 },
   scrollContent: { paddingHorizontal: SPACING.md, paddingBottom: SPACING.md },

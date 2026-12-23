@@ -12,7 +12,7 @@ import type { Ledger } from '../domain/types';
  * 用户很容易把家用记进自己的个人账本（或反过来），事后很难发现。
  * 所以它既是标识，也是快捷入口：点一下就能在已同步到本机的账本之间切换。
  */
-export function LedgerBar(): React.JSX.Element | null {
+export function LedgerBar({ compact = false }: { compact?: boolean } = {}): React.JSX.Element | null {
   const { repos, ledgerUuid, refreshTick, setLedgerUuid } = useApp();
   const [ledgers, setLedgers] = useState<Ledger[]>([]);
   const [open, setOpen] = useState(false);
@@ -44,25 +44,40 @@ export function LedgerBar(): React.JSX.Element | null {
   return (
     <>
       <Pressable
-        style={[styles.bar, isFamily && styles.barFamily]}
+        style={[
+          compact ? styles.compactBar : styles.bar,
+          isFamily && (compact ? styles.compactBarFamily : styles.barFamily),
+        ]}
         onPress={openPicker}
         accessibilityRole="button"
         accessibilityLabel={`当前账本：${current.name}，${
           isFamily ? '家庭账本，两人共用' : '个人账本，仅自己'
         }，点按${canSwitch ? '切换' : '查看'}账本`}
       >
-        <View style={[styles.barIcon, isFamily && styles.barIconFamily]}>
-          <Text style={styles.barIconText}>{isFamily ? '🏠' : '📒'}</Text>
-        </View>
-        <View style={styles.barBody}>
-          <Text style={styles.barName} numberOfLines={1}>
-            {current.name}
-          </Text>
-          <Text style={[styles.barSub, isFamily && styles.barSubFamily]}>
-            {isFamily ? '家庭账本 · 两人共用' : '个人账本 · 仅自己'}
-          </Text>
-        </View>
-        <Text style={styles.barSwitch}>{canSwitch ? '切换 ›' : '查看 ›'}</Text>
+        {compact ? (
+          <>
+            <Text style={styles.compactIcon}>{isFamily ? '🏠' : '📒'}</Text>
+            <Text style={[styles.compactLabel, isFamily && styles.compactLabelFamily]} numberOfLines={1}>
+              {isFamily ? '家庭' : '个人'}
+            </Text>
+            <Text style={[styles.compactSwitch, isFamily && styles.compactLabelFamily]}>›</Text>
+          </>
+        ) : (
+          <>
+            <View style={[styles.barIcon, isFamily && styles.barIconFamily]}>
+              <Text style={styles.barIconText}>{isFamily ? '🏠' : '📒'}</Text>
+            </View>
+            <View style={styles.barBody}>
+              <Text style={styles.barName} numberOfLines={1}>
+                {current.name}
+              </Text>
+              <Text style={[styles.barSub, isFamily && styles.barSubFamily]}>
+                {isFamily ? '家庭账本 · 两人共用' : '个人账本 · 仅自己'}
+              </Text>
+            </View>
+            <Text style={styles.barSwitch}>{canSwitch ? '切换 ›' : '查看 ›'}</Text>
+          </>
+        )}
       </Pressable>
 
       <Modal
@@ -167,6 +182,27 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     marginLeft: SPACING.sm,
   },
+  /** 明细页日期切换器左侧的紧凑入口，点击后仍打开完整账本选择面板 */
+  compactBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    minHeight: 36,
+    paddingHorizontal: SPACING.sm,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+  },
+  compactBarFamily: {
+    backgroundColor: COLORS.surfaceAlt,
+    borderColor: COLORS.accent,
+  },
+  compactIcon: { fontSize: 13 },
+  compactLabel: { fontSize: FONT_SIZE.xs, fontWeight: '500', color: COLORS.textSecondary },
+  compactLabelFamily: { color: COLORS.accentDark },
+  compactSwitch: { fontSize: FONT_SIZE.xs, color: COLORS.textSecondary, marginLeft: 1 },
 
   modalRoot: { flex: 1, justifyContent: 'flex-end' },
   backdrop: {

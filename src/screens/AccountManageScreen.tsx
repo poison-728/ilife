@@ -22,6 +22,7 @@ import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants
 import { genUuid } from '../constants/uuid';
 import { accountBalance } from '../domain/balance';
 import { centsToYuanString, formatCents, parseYuanInput } from '../domain/money';
+import { isFamilySplitAccount } from '../domain/split';
 import type { Account, Transaction } from '../domain/types';
 
 /** 账户名称上限：够写「招商银行信用卡（工资卡）」，再多在 chip 里显示不下 */
@@ -50,7 +51,8 @@ export function AccountManageScreen({ onClose }: { onClose: () => void }): React
 
   useEffect(() => {
     if (repos === null || ledgerUuid === null) return;
-    setAccounts(repos.listAccounts(ledgerUuid));
+    // 「家庭分摊」是个人账本里自动汇总的虚拟账户，不出现在账户管理，避免改名/删除。
+    setAccounts(repos.listAccounts(ledgerUuid).filter((account) => !isFamilySplitAccount(account)));
     setTransactions(repos.listTransactions(ledgerUuid));
   }, [repos, ledgerUuid, refreshTick]);
 

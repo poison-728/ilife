@@ -13,6 +13,15 @@ import type { SqliteDriver, SqlParam } from './driver';
 import { SPECS } from './mappers';
 import type { Member, MemberProfile } from '../domain/types';
 import type { Account, Budget, Category, Goal, Ledger, Transaction } from '../domain/types';
+import {
+  buildFamilySplitAccount,
+  derivePersonalSplitEntry,
+  FAMILY_SPLIT_ENTRY_PREFIX,
+  isValidSplitPayer,
+  isValidSplitShares,
+  mapSplitCategoriesToPersonal,
+  serializeSplitShares,
+} from '../domain/split';
 
 function mapAll<T>(rows: Record<string, unknown>[], fromRow: (r: Record<string, unknown>) => T): T[] {
   return rows.map(fromRow);
@@ -136,7 +145,18 @@ export class Repositories {
        ORDER BY sort_order, uuid`,
       [ledgerUuid],
     );
-    return mapAll(rows, SPECS.accounts.fromRow);
+    const accounts = mapAll(rows, SPECS.accounts.fromRow);
+    const ledger = this.getLedger(ledgerUuid);
+    if (
+      ledger?.type === 'personal' &&
+      ledger.ownerMemberId !== null &&
+      this.listPersonalSplitEntries(ledgerUuid, ledger.ownerMemberId).length > 0
+    ) {
+      // 虚拟负债账户只在读取时出现：不落库，因此不会同步到对方手机，
+      // 也不会因为源交易删除而在数据库里留下需要清理的记录。
+      accounts.push(buildFamilySplitAccount(ledgerUuid));
+    }
+    return accounts;
   }
 
   saveAccount(account: Account): void {
@@ -197,6 +217,15 @@ export class Repositories {
     return mapAll(rows, SPECS.categories.fromRow);
   }
 
+  /** 含已删除分类：家庭源交易即使引用了刚被删除的分类，仍可按名字找到个人账本里的对应分类 */
+  private listAllCategories(ledgerUuid: string): Category[] {
+    const rows = this.db.all<Record<string, unknown>>(
+      `SELECT * FROM categories WHERE ledger_uuid = ? ORDER BY sort_order, uuid`,
+      [ledgerUuid],
+    );
+    return mapAll(rows, SPECS.categories.fromRow);
+  }
+
   saveCategory(category: Category): void {
     this.db.run(
       `INSERT INTO categories (uuid, ledger_uuid, parent_uuid, name, kind, icon, color, sort_order, updated_at, deleted_at)
@@ -230,22 +259,25 @@ export class Repositories {
        ORDER BY occurred_on DESC, created_at DESC`,
       [ledgerUuid],
     );
-    return mapAll(rows, SPECS.transactions.fromRow);
+    const own = mapAll(rows, SPECS.transactions.fromRow);
+    const ledger = this.getLedger(ledgerUuid);
+    if (ledger?.type !== 'personal' || ledger.ownerMemberId === null) return own;
+
+    // 个人账本的分摊记录是派生视图：家庭账本里的源支出仍是唯一真相。
+    return [...own, ...this.listPersonalSplitEntries(ledgerUuid, ledger.ownerMemberId)].sort(
+      (a, b) => b.occurredOn.localeCompare(a.occurredOn) || b.createdAt - a.createdAt,
+    );
   }
 
   /** 某个月份的交易，用于统计页 */
   listTransactionsInMonth(ledgerUuid: string, month: string): Transaction[] {
-    const rows = this.db.all<Record<string, unknown>>(
-      `SELECT * FROM transactions
-       WHERE ledger_uuid = ? AND deleted_at IS NULL
-         AND substr(occurred_on, 1, 7) = ?
-       ORDER BY occurred_on DESC, created_at DESC`,
-      [ledgerUuid, month],
-    );
-    return mapAll(rows, SPECS.transactions.fromRow);
+    // 走 listTransactions，保证个人账本里的家庭分摊份额也进入月度统计。
+    return this.listTransactions(ledgerUuid).filter((tx) => tx.occurredOn.slice(0, 7) === month);
   }
 
   getTransaction(uuid: string): Transaction | null {
+    // 派生条目不能被编辑/删除，按 uuid 也查不到一条可写回的源记录。
+    if (uuid.startsWith(FAMILY_SPLIT_ENTRY_PREFIX)) return null;
     const row = this.db.get<Record<string, unknown>>(
       `SELECT * FROM transactions WHERE uuid = ?`,
       [uuid],
@@ -254,19 +286,38 @@ export class Repositories {
   }
 
   saveTransaction(tx: Transaction): void {
+    if (tx.uuid.startsWith(FAMILY_SPLIT_ENTRY_PREFIX) || tx.derivedFromTransactionUuid != null) {
+      throw new Error('家庭分摊条目是派生记录，不能直接保存；请修改家庭账本的源支出');
+    }
+
+    let splitShares: NonNullable<Transaction['splitShares']> | null = null;
+    if (Array.isArray(tx.splitShares) && tx.splitShares.length > 0) {
+      if (
+        tx.type !== 'expense' ||
+        !isValidSplitShares(tx.amount, tx.splitShares) ||
+        !isValidSplitPayer(tx.splitShares, tx.paidByMemberId)
+      ) {
+        throw new Error('家庭分摊数据无效：份额必须为非负整数分且合计等于总额，并指定付款人');
+      }
+      splitShares = tx.splitShares.map((share) => ({ memberId: share.memberId, amount: share.amount }));
+    }
+    const paidByMemberId = splitShares === null ? null : (tx.paidByMemberId ?? null);
+
     this.db.run(
       `INSERT INTO transactions (
          uuid, ledger_uuid, account_uuid, to_account_uuid, category_uuid, sub_category_uuid,
          type, amount, occurred_on, note, created_by, updated_by,
-         created_at, updated_at, deleted_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         created_at, updated_at, deleted_at, paid_by_member_id, split_shares
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(uuid) DO UPDATE SET
          ledger_uuid = excluded.ledger_uuid, account_uuid = excluded.account_uuid,
          to_account_uuid = excluded.to_account_uuid, category_uuid = excluded.category_uuid,
          sub_category_uuid = excluded.sub_category_uuid,
          type = excluded.type, amount = excluded.amount, occurred_on = excluded.occurred_on,
          note = excluded.note, updated_by = excluded.updated_by,
-         updated_at = excluded.updated_at, deleted_at = excluded.deleted_at`,
+         updated_at = excluded.updated_at, deleted_at = excluded.deleted_at,
+         paid_by_member_id = excluded.paid_by_member_id,
+         split_shares = excluded.split_shares`,
       [
         tx.uuid,
         tx.ledgerUuid,
@@ -283,12 +334,16 @@ export class Repositories {
         tx.createdAt,
         tx.updatedAt,
         tx.deletedAt,
+        paidByMemberId,
+        serializeSplitShares(splitShares),
       ],
     );
   }
 
   /** 软删除：只置墓碑，不物理删。物理删除会让对端把这条当成「从未存在」重新插入。 */
   softDeleteTransaction(uuid: string, now: number, updatedBy: string): void {
+    // 派生份额随源交易自动消失，不能作为独立记录置墓碑（否则会失去“派生”语义）。
+    if (uuid.startsWith(FAMILY_SPLIT_ENTRY_PREFIX)) return;
     this.db.run(
       `UPDATE transactions SET deleted_at = ?, updated_at = ?, updated_by = ? WHERE uuid = ?`,
       [now, now, updatedBy, uuid],
@@ -492,11 +547,42 @@ export class Repositories {
 
   /** 统计记录数，用于调试与验收抽查 */
   countTransactions(ledgerUuid: string): number {
-    const row = this.db.get<{ n: number }>(
-      `SELECT COUNT(*) AS n FROM transactions WHERE ledger_uuid = ? AND deleted_at IS NULL`,
-      [ledgerUuid],
+    return this.listTransactions(ledgerUuid).length;
+  }
+
+  /**
+   * 某成员在个人账本里能看到的家庭分摊份额。
+   *
+   * 只读家庭账本里未删除的源支出；源交易删除后这里自然查不到，
+   * 个人账本无需任何级联操作。份额总和/格式校验在派生函数里完成。
+   */
+  private listPersonalSplitEntries(ledgerUuid: string, ownerMemberId: string): Transaction[] {
+    const rows = this.db.all<Record<string, unknown>>(
+      `SELECT t.* FROM transactions t
+       JOIN ledgers l ON l.uuid = t.ledger_uuid
+       WHERE l.type = 'family' AND l.deleted_at IS NULL
+         AND t.deleted_at IS NULL AND t.type = 'expense' AND t.split_shares IS NOT NULL`,
     );
-    return row === null ? 0 : row.n;
+    const sources = mapAll(rows, SPECS.transactions.fromRow);
+    const personalCategories = this.listCategories(ledgerUuid);
+    const familyCategoryCache = new Map<string, Category[]>();
+    const derived: Transaction[] = [];
+    for (const source of sources) {
+      let familyCategories = familyCategoryCache.get(source.ledgerUuid);
+      if (familyCategories === undefined) {
+        familyCategories = this.listAllCategories(source.ledgerUuid);
+        familyCategoryCache.set(source.ledgerUuid, familyCategories);
+      }
+      const categoryMapping = mapSplitCategoriesToPersonal(
+        source.categoryUuid,
+        source.subCategoryUuid,
+        familyCategories,
+        personalCategories,
+      );
+      const entry = derivePersonalSplitEntry(source, ledgerUuid, ownerMemberId, categoryMapping);
+      if (entry !== null) derived.push(entry);
+    }
+    return derived;
   }
 }
 

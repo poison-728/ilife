@@ -8,6 +8,7 @@
 
 import type { SyncEntity, EntityType } from '../sync/types';
 import type { SqlParam } from './driver';
+import { parseSplitShares, serializeSplitShares } from '../domain/split';
 import type {
   Account,
   Budget,
@@ -125,6 +126,8 @@ const TRANSACTION_SPEC: EntitySpec<Transaction> = {
     'created_by',
     'updated_by',
     'created_at',
+    'paid_by_member_id',
+    'split_shares',
   ],
   fromRow: (r) => ({
     uuid: str(r['uuid']),
@@ -142,6 +145,8 @@ const TRANSACTION_SPEC: EntitySpec<Transaction> = {
     createdBy: str(r['created_by']),
     updatedBy: str(r['updated_by']),
     createdAt: num(r['created_at']),
+    paidByMemberId: nullableStr(r['paid_by_member_id']),
+    splitShares: parseSplitShares(r['split_shares']),
   }),
   toRow: (e) => ({
     ledger_uuid: e.ledgerUuid,
@@ -156,6 +161,8 @@ const TRANSACTION_SPEC: EntitySpec<Transaction> = {
     created_by: e.createdBy,
     updated_by: e.updatedBy,
     created_at: e.createdAt,
+    paid_by_member_id: e.paidByMemberId ?? null,
+    split_shares: serializeSplitShares(e.splitShares),
   }),
 };
 

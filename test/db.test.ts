@@ -94,6 +94,8 @@ function makeTx(overrides: Partial<Transaction> = {}): Transaction {
     createdBy: 'member-a',
     updatedBy: 'member-a',
     createdAt: NOW,
+    paidByMemberId: null,
+    splitShares: null,
     ...overrides,
   };
 }

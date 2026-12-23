@@ -15,7 +15,7 @@ import type { SqliteDriver } from './driver';
 import { backfillMemberProfiles, backfillSubCategories, migrateDefaultAccounts } from './backfill';
 
 /** 当前 schema 版本。新增迁移时 +1。 */
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 interface Migration {
   version: number;
@@ -216,6 +216,28 @@ const MIGRATIONS: Migration[] = [
     run: (db, now) => {
       // 存量用户：本机成员也要有资料，否则本机推给对端时仍然没有名字
       backfillMemberProfiles(db, now);
+    },
+  },
+  {
+    version: 8,
+    name: '家庭支出分摊',
+    run: (db) => {
+      // 家庭账本源交易上的 AA 信息；旧数据和未分摊支出保持 NULL。
+      // paid_by_member_id：谁实际付的钱，与 created_by（记账人）无关。
+      // split_shares：JSON 数组 [{ memberId, amount }]，金额是整数分且合计等于 amount。
+      // 个人账本里的分摊记录由读取时按份额派生，不写入这张表，避免同步重复。
+      //
+      // 逐列检查后再添加：历史升级测试会先把最新库回拨版本号再重跑迁移，
+      // 幂等的补列也能修复曾经中途落下一列的旧包，不会因 duplicate column 卡住启动。
+      const columns = new Set(
+        db.all<{ name: string }>('PRAGMA table_info(transactions)').map((row) => row.name),
+      );
+      if (!columns.has('paid_by_member_id')) {
+        db.exec('ALTER TABLE transactions ADD COLUMN paid_by_member_id TEXT;');
+      }
+      if (!columns.has('split_shares')) {
+        db.exec('ALTER TABLE transactions ADD COLUMN split_shares TEXT;');
+      }
     },
   },
 ];

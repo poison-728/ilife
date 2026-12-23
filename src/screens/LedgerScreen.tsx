@@ -2,11 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { TransactionRow } from '../components/TransactionRow';
+import { LedgerBar } from '../components/LedgerBar';
 import { COLORS, FONT_SIZE, SPACING } from '../constants/theme';
 import { useApp } from '../core/context';
 import { addMonths, currentMonth, dateLabel, monthLabel } from '../domain/date';
 import { memberShortName } from '../domain/members';
 import { formatCents } from '../domain/money';
+import { isDerivedSplitTransaction } from '../domain/split';
 import { groupByDay, monthlySummary, type DayGroup } from '../domain/stats';
 import type { Account, Category, MemberProfile, Transaction } from '../domain/types';
 import { CalendarScreen } from './CalendarScreen';
@@ -66,9 +68,31 @@ export function LedgerScreen({ onEdit }: LedgerScreenProps): React.JSX.Element {
     });
   }, [focusDate, groups]);
 
+  const showDerivedNotice = useCallback(() => {
+    Alert.alert(
+      '家庭分摊记录',
+      '这笔账由家庭支出自动生成。请切换到家庭账本修改或删除原支出，这里的记录会自动跟着更新。',
+    );
+  }, []);
+
+  const handlePress = useCallback(
+    (tx: Transaction) => {
+      if (isDerivedSplitTransaction(tx)) {
+        showDerivedNotice();
+        return;
+      }
+      onEdit(tx);
+    },
+    [onEdit, showDerivedNotice],
+  );
+
   const handleDelete = useCallback(
     (tx: Transaction) => {
       if (repos === null || member === null) return;
+      if (isDerivedSplitTransaction(tx)) {
+        showDerivedNotice();
+        return;
+      }
       Alert.alert('删除这笔账？', `${formatCents(tx.amount)} · ${tx.note || '无备注'}`, [
         { text: '取消', style: 'cancel' },
         {
@@ -81,7 +105,7 @@ export function LedgerScreen({ onEdit }: LedgerScreenProps): React.JSX.Element {
         },
       ]);
     },
-    [repos, member, notifyChanged],
+    [repos, member, notifyChanged, showDerivedNotice],
   );
 
   const renderItem = useCallback(
@@ -108,13 +132,18 @@ export function LedgerScreen({ onEdit }: LedgerScreenProps): React.JSX.Element {
             recorderName={
               isFamilyLedger ? memberShortName(tx.createdBy, member, profiles) : null
             }
-            onPress={() => onEdit(tx)}
+            payerName={
+              isFamilyLedger && tx.paidByMemberId != null && tx.paidByMemberId !== ''
+                ? memberShortName(tx.paidByMemberId, member, profiles)
+                : null
+            }
+            onPress={() => handlePress(tx)}
             onLongPress={() => handleDelete(tx)}
           />
         ))}
       </View>
     ),
-    [categories, accounts, isFamilyLedger, member, profiles, handleDelete, onEdit],
+    [categories, accounts, isFamilyLedger, member, profiles, handleDelete, handlePress],
   );
 
   if (mode === 'search') {
@@ -141,7 +170,9 @@ export function LedgerScreen({ onEdit }: LedgerScreenProps): React.JSX.Element {
       {/* 顶部月度汇总 */}
       <View style={styles.header}>
         <View style={styles.monthRow}>
-          <View style={styles.monthSide} />
+          <View style={[styles.monthSide, styles.monthSideLeft]}>
+            <LedgerBar compact />
+          </View>
           <View style={styles.monthCenter}>
             <Pressable
               onPress={() => {
@@ -252,6 +283,7 @@ const styles = StyleSheet.create({
   monthRow: { flexDirection: 'row', alignItems: 'center', marginBottom: SPACING.sm },
   /** 左侧留白占位，让月份标题始终居中、右上角放两个入口 */
   monthSide: { width: 72, flexDirection: 'row', justifyContent: 'flex-end', gap: SPACING.sm },
+  monthSideLeft: { justifyContent: 'flex-start' },
   monthCenter: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   monthArrow: { fontSize: FONT_SIZE.xxl, color: COLORS.textSecondary, paddingHorizontal: SPACING.md },
   monthTitle: { fontSize: FONT_SIZE.lg, fontWeight: '500', color: COLORS.text },

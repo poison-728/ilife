@@ -10,6 +10,7 @@ import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING } from '../constants
 import { useApp } from '../core/context';
 import { accountBalance, netWorth } from '../domain/balance';
 import { formatCents } from '../domain/money';
+import { isFamilySplitAccount } from '../domain/split';
 import type { Account, Transaction } from '../domain/types';
 import { AccountManageScreen } from './AccountManageScreen';
 
@@ -42,6 +43,10 @@ export function AssetsScreen({ onClose }: { onClose: () => void }): React.JSX.El
   );
   const liabilityAccounts = useMemo(
     () => accounts.filter((account) => isLiabilityAccount(account.type)),
+    [accounts],
+  );
+  const hasFamilySplitAccount = useMemo(
+    () => accounts.some((account) => isFamilySplitAccount(account)),
     [accounts],
   );
 
@@ -128,6 +133,11 @@ export function AssetsScreen({ onClose }: { onClose: () => void }): React.JSX.El
         <Text style={styles.hint}>
           余额由初始余额和每笔账目自动计算。转账只改变账户之间的钱，不计入收入或支出统计。
         </Text>
+        {hasFamilySplitAccount && (
+          <Text style={styles.hint}>
+            「家庭分摊」是你在家庭支出中承担的份额，由家庭账本自动汇总到个人账本，不需要手动维护，也不会出现在账户管理里。
+          </Text>
+        )}
       </ScrollView>
     </View>
   );
@@ -162,23 +172,30 @@ function AccountSection({
         {accounts.length === 0 ? (
           <Text style={styles.sectionEmpty}>{empty}</Text>
         ) : (
-          accounts.map((account, index) => (
-            <View
-              key={account.uuid}
-              style={[styles.accountRow, index > 0 && styles.accountRowBorder]}
-            >
-              <Text style={styles.accountEmoji}>{accountTypeEmoji(account.type)}</Text>
-              <View style={styles.accountInfo}>
-                <Text style={styles.accountName} numberOfLines={1}>
-                  {account.name}
+          accounts.map((account, index) => {
+            const derivedAccount = isFamilySplitAccount(account);
+            return (
+              <View
+                key={account.uuid}
+                style={[styles.accountRow, index > 0 && styles.accountRowBorder]}
+              >
+                <Text style={styles.accountEmoji}>
+                  {derivedAccount ? '🏠' : accountTypeEmoji(account.type)}
                 </Text>
-                <Text style={styles.accountType}>{accountTypeLabel(account.type)}</Text>
+                <View style={styles.accountInfo}>
+                  <Text style={styles.accountName} numberOfLines={1}>
+                    {account.name}
+                  </Text>
+                  <Text style={styles.accountType}>
+                    {derivedAccount ? '家庭账本自动汇总' : accountTypeLabel(account.type)}
+                  </Text>
+                </View>
+                <Text style={styles.accountBalance}>
+                  {formatCents(accountBalance(account, transactions))}
+                </Text>
               </View>
-              <Text style={styles.accountBalance}>
-                {formatCents(accountBalance(account, transactions))}
-              </Text>
-            </View>
-          ))
+            );
+          })
         )}
       </View>
     </View>
