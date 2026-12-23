@@ -13,6 +13,7 @@ function report(overrides: Partial<SyncReport> = {}): SyncReport {
     skipped: 0,
     failedFiles: [],
     aborted: false,
+    clockSkews: [],
     ...overrides,
   };
 }

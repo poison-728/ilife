@@ -22,7 +22,7 @@ import {
   type WebDavCredentials,
 } from '../sync/credentials';
 import { sync } from '../sync/engine';
-import { describeSyncError, describeSyncWarning } from '../sync/errors';
+import { describeClockSkewWarning, describeSyncError, describeSyncWarning } from '../sync/errors';
 import type { SyncReport } from '../sync/types';
 
 /**
@@ -44,6 +44,11 @@ export interface SyncState {
   lastSyncedAt: number | null;
   /** 最近一次失败或带警告的同步的文案；一切正常时为 null */
   message: string | null;
+  /**
+   * 最近一次同步发现的时钟偏差提醒；没有偏差或拿不到服务器时间时为 null。
+   * 独立于 message：时钟偏差不是同步失败，不阻止更新「上次同步」。
+   */
+  clockWarning: string | null;
   /** 最近一次跑完的同步明细 */
   lastReport: SyncReport | null;
   /** 立即同步一次；未配置凭证时什么也不做 */
@@ -74,6 +79,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }): React
   const [status, setStatus] = useState<SyncStatus>('idle');
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [clockWarning, setClockWarning] = useState<string | null>(null);
   const [lastReport, setLastReport] = useState<SyncReport | null>(null);
 
   /** 同一时刻只允许一次同步：连点按钮或启动同步撞车都会让请求数翻倍 */
@@ -111,6 +117,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }): React
       runningRef.current = true;
       setStatus('syncing');
       setMessage(null);
+      setClockWarning(null);
 
       try {
         const report = await sync(makeBackend(creds), new SqliteSyncStore(driver), {
@@ -119,6 +126,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }): React
           etagCache: new SqliteEtagCache(driver),
         });
         setLastReport(report);
+        setClockWarning(describeClockSkewWarning(report.clockSkews));
 
         const warning = describeSyncWarning(report);
         if (warning === null) {
@@ -194,6 +202,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }): React
     setCredentials(null);
     setStatus('idle');
     setMessage(null);
+    setClockWarning(null);
     setLastReport(null);
   }, []);
 
@@ -204,6 +213,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }): React
       status,
       lastSyncedAt,
       message,
+      clockWarning,
       lastReport,
       syncNow,
       testConnection,
@@ -216,6 +226,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }): React
       status,
       lastSyncedAt,
       message,
+      clockWarning,
       lastReport,
       syncNow,
       testConnection,

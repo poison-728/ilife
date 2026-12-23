@@ -9,7 +9,7 @@
  */
 
 import { AuthError, RateLimitError } from './backends/webdav';
-import { PreconditionFailedError, type SyncReport } from './types';
+import { PreconditionFailedError, type ClockSkewObservation, type SyncReport } from './types';
 
 /** 网络层错误在 RN / Node 里的各种长相，全部归为「连不上」 */
 function isNetworkError(error: Error): boolean {
@@ -83,4 +83,55 @@ export function describeSyncWarning(report: SyncReport): string | null {
   }
 
   return warnings.length === 0 ? null : warnings.join('；') + '。';
+}
+
+/** 把毫秒偏差转成带「大约」含义的直观时长；阈值以下不会进入文案 */
+function describeSkewDuration(absoluteMs: number): string {
+  const minutes = Math.max(1, Math.round(Math.abs(absoluteMs) / 60_000));
+  if (minutes < 120) return `${minutes} 分钟`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours} 小时`;
+  return `${Math.round(hours / 24)} 天`;
+}
+
+/**
+ * 时钟偏差提醒（不是同步失败）。
+ *
+ * 不修改任何时间戳，也不把它交给 describeSyncWarning：同步本身可能完全成功，
+ * 不应因此让「上次同步」停在旧时间或让状态变成失败。上层会把它作为独立提醒展示。
+ */
+export function describeClockSkewWarning(
+  observations: readonly ClockSkewObservation[],
+): string | null {
+  if (observations.length === 0) return null;
+
+  const parts: string[] = [];
+  const actions: string[] = [];
+  let hasLocal = false;
+  let hasRemote = false;
+  for (const observation of observations) {
+    const direction = observation.skewMs > 0 ? '快' : '慢';
+    const duration = describeSkewDuration(observation.skewMs);
+    if (observation.role === 'local') {
+      if (hasLocal) continue;
+      hasLocal = true;
+      parts.push(`本机时间比云盘服务器${direction}约 ${duration}`);
+    } else {
+      if (hasRemote) continue;
+      hasRemote = true;
+      parts.push(`另一台同步设备的时间比云盘服务器${direction}约 ${duration}`);
+    }
+  }
+
+  if (hasLocal && hasRemote) {
+    actions.push('请在本机和另一台设备都开启自动设置时间');
+  } else if (hasLocal) {
+    actions.push('请在本机「设置 → 日期和时间」开启自动设置时间');
+  } else {
+    actions.push('请让对方开启自动设置时间');
+  }
+  return (
+    `检测到时钟偏差：${parts.join('；')}。${actions.join('，')}，然后双方各同步一次。` +
+    '时间不准可能让旧修改覆盖新记录；本次不会自动修改时间戳，也不会删除数据。'
+  );
 }

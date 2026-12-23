@@ -44,6 +44,7 @@ const PROPFIND_BODY = `<?xml version="1.0" encoding="utf-8"?>
 <D:propfind xmlns:D="DAV:">
   <D:prop>
     <D:getetag/>
+    <D:getlastmodified/>
     <D:resourcetype/>
   </D:prop>
 </D:propfind>`;
@@ -84,9 +85,14 @@ export function parsePropfindResponse(xml: string, basePath: string): FileInfo[]
 
     const etagMatch = /<[A-Za-z]*:?getetag>([\s\S]*?)<\/[A-Za-z]*:?getetag>/i.exec(block);
     const etag = etagMatch === null ? null : etagMatch[1]!.trim();
+    // 仅用于时钟偏差检测。日期格式异常时当作没有该项，绝不能让列目录失败。
+    const modifiedMatch =
+      /<[A-Za-z]*:?getlastmodified>([\s\S]*?)<\/[A-Za-z]*:?getlastmodified>/i.exec(block);
+    const modifiedParsed = modifiedMatch === null ? NaN : Date.parse(modifiedMatch[1]!.trim());
+    const lastModified = Number.isFinite(modifiedParsed) ? modifiedParsed : null;
 
     const prefix = basePath.replace(/\/+$/, '');
-    results.push({ path: prefix === '' ? name : `${prefix}/${name}`, etag });
+    results.push({ path: prefix === '' ? name : `${prefix}/${name}`, etag, lastModified });
   }
 
   return results;
@@ -153,7 +159,12 @@ export class WebDavBackend implements StorageBackend {
     }
 
     const xml = await response.text();
-    return parsePropfindResponse(xml, dir);
+    // HTTP Date 是服务器生成响应时的钟；与变更文件里的客户端 updatedAt 不同。
+    // RN 或某些代理可能不暴露该头，拿不到就是 null，由检测层跳过。
+    const dateHeader = response.headers.get('Date');
+    const parsedServerTime = dateHeader === null ? NaN : Date.parse(dateHeader);
+    const serverTime = Number.isFinite(parsedServerTime) ? parsedServerTime : null;
+    return parsePropfindResponse(xml, dir).map((file) => ({ ...file, serverTime }));
   }
 
   async readFile(path: string): Promise<ReadResult> {

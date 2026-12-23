@@ -54,6 +54,16 @@ export interface FileInfo {
   path: string;
   /** 文件版本标识；服务端不返回时为 null */
   etag: string | null;
+  /**
+   * 服务端记录的「最后修改时间」（毫秒）。仅用于时钟偏差检测；
+   * 后端拿不到该属性时省略，不能按本地时间猜测。
+   */
+  lastModified?: number | null;
+  /**
+   * 本次列目录响应里的服务端时间（HTTP Date，毫秒）。
+   * 仅用于发现本机时钟偏差，不是业务时间，也不会写入账本。
+   */
+  serverTime?: number | null;
 }
 
 export interface ReadResult {
@@ -125,6 +135,21 @@ export interface SyncOptions {
   etagCache?: EtagCache;
 }
 
+/**
+ * 一次同步中发现的时钟偏差证据。
+ *
+ * 基准是云盘服务器时间，而不是本机时间：只有这样才能区分「谁快了、谁慢了」。
+ * skewMs 为正表示该设备的时钟快于服务器，为负表示慢于服务器。
+ * 这只是提醒，不参与 LWW 裁决，也不会修改任何记录的时间戳。
+ */
+export interface ClockSkewObservation {
+  /** local = 本机相对服务器；remote = 云盘上其他成员写入的文件相对服务器 */
+  role: 'local' | 'remote';
+  skewMs: number;
+  /** 对端写入者；本机为 null */
+  memberId: string | null;
+}
+
 export interface SyncReport {
   /** 从对端拉取并合并进来的记录数 */
   pulled: number;
@@ -138,4 +163,6 @@ export interface SyncReport {
   failedFiles: string[];
   /** 是否因为重试耗尽而中止 */
   aborted: boolean;
+  /** 检测到的时钟偏差（超过阈值才记录）；只是提醒，不影响同步是否完成 */
+  clockSkews: ClockSkewObservation[];
 }

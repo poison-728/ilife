@@ -21,6 +21,11 @@ import {
 } from './changeFile';
 import { mergeEntities } from './merge';
 import {
+  appendClockSkew,
+  detectLocalClockSkew,
+  detectRemoteClockSkew,
+} from './clockSkew';
+import {
   ENTITY_TYPES,
   type ChangeFile,
   type EntityType,
@@ -59,10 +64,14 @@ export async function sync(
     skipped: 0,
     failedFiles: [],
     aborted: false,
+    clockSkews: [],
   };
 
   // ── 阶段一：拉取并合并 ────────────────────────────────────────────
   const files = await backend.listFiles(options.dir);
+  // 服务端时间来自本次 PROPFIND 的 HTTP Date；缺失时不猜测、不告警。
+  const serverTime = files.find((file) => typeof file.serverTime === 'number')?.serverTime ?? null;
+  appendClockSkew(report.clockSkews, detectLocalClockSkew(now, serverTime));
   /** 记录本次读取到的 ETag，推送阶段用作条件写的依据 */
   const etagByPath = new Map<string, string | null>();
 
@@ -103,6 +112,20 @@ export async function sync(
         continue; // 不写缓存：下次同步必须重试这份文件
       }
       throw error;
+    }
+
+    // 变更文件里的 updatedAt 是写入设备自己的钟；与同一次 PUT 的服务端
+    // Last-Modified 相比可判断对端时钟偏差。只检查其他成员，自己的本机偏差
+    // 已由上面的 HTTP Date 对比覆盖。没有元数据（或旧后端）时静默跳过。
+    if (changeFile.member !== options.memberId) {
+      appendClockSkew(
+        report.clockSkews,
+        detectRemoteClockSkew(
+          changeFile.updatedAt,
+          file.lastModified,
+          changeFile.member,
+        ),
+      );
     }
 
     for (const type of entityTypes) {

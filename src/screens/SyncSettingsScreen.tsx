@@ -35,6 +35,7 @@ export function SyncSettingsScreen({ onClose }: { onClose: () => void }): React.
     status,
     lastSyncedAt,
     message,
+    clockWarning,
     lastReport,
     syncNow,
     testConnection,
@@ -214,6 +215,13 @@ export function SyncSettingsScreen({ onClose }: { onClose: () => void }): React.
           {syncing && <Text style={styles.syncing}>正在同步…</Text>}
           {message !== null && <Text style={styles.error}>{message}</Text>}
         </View>
+
+        {clockWarning !== null && (
+          <View style={styles.clockCard}>
+            <Text style={styles.clockTitle}>时钟偏差提醒</Text>
+            <Text style={styles.clockText}>{clockWarning}</Text>
+          </View>
+        )}
 
         {/* 配置 */}
         <Text style={styles.sectionTitle}>坚果云 WebDAV</Text>
@@ -420,6 +428,16 @@ const styles = StyleSheet.create({
   syncing: { fontSize: FONT_SIZE.xs, color: COLORS.accentDark, marginTop: SPACING.sm },
   error: { fontSize: FONT_SIZE.xs, color: COLORS.danger, marginTop: SPACING.sm, lineHeight: 18 },
   ok: { fontSize: FONT_SIZE.xs, color: COLORS.income, marginTop: SPACING.sm, lineHeight: 18 },
+  clockCard: {
+    backgroundColor: COLORS.surfaceAlt,
+    borderLeftWidth: 3,
+    borderLeftColor: COLORS.accent,
+    borderRadius: RADIUS.sm,
+    padding: SPACING.md,
+    marginBottom: SPACING.md,
+  },
+  clockTitle: { fontSize: FONT_SIZE.sm, color: COLORS.accentDark, fontWeight: '600' },
+  clockText: { fontSize: FONT_SIZE.xs, color: COLORS.textSecondary, lineHeight: 18, marginTop: SPACING.xs },
 
   label: {
     fontSize: FONT_SIZE.sm,
