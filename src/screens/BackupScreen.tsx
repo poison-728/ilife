@@ -7,6 +7,13 @@ import { COLORS, FONT_SIZE, MIN_TOUCH_SIZE, RADIUS, SPACING, themedStyles, type 
 import { useApp } from '../core/context';
 import { BackupRepository, BackupVersionError } from '../db/backup';
 import { SCHEMA_VERSION } from '../db/schema';
+import { SyncMeta } from '../db/syncState';
+import {
+  describeBackupReminderSummary,
+  formatLocalDateTime,
+  type BackupReminderIntervalDays,
+  type BackupReminderState,
+} from '../domain/backupReminder';
 import {
   CSV_HEADER,
   buildTransactionCsvRows,
@@ -17,6 +24,13 @@ import {
   type CsvLookups,
 } from '../domain/export';
 import type { Account, Category } from '../domain/types';
+
+const REMINDER_OPTIONS: { value: BackupReminderIntervalDays; label: string }[] = [
+  { value: 7, label: '每 7 天' },
+  { value: 14, label: '每 14 天' },
+  { value: 30, label: '每 30 天' },
+  { value: 0, label: '关闭' },
+];
 
 /** 文件名里的时间戳：一眼看出这份导出是哪天的 */
 function stamp(now: Date = new Date()): string {
@@ -42,12 +56,30 @@ export function BackupScreen({ onClose }: { onClose: () => void }): React.JSX.El
   const [txCount, setTxCount] = useState(0);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [reminderState, setReminderState] = useState<BackupReminderState | null>(null);
 
   useEffect(() => {
     if (repos === null || ledgerUuid === null) return;
     setLedgerName(repos.getLedger(ledgerUuid)?.name ?? '');
     setTxCount(repos.listTransactions(ledgerUuid).length);
   }, [repos, ledgerUuid, refreshTick]);
+
+  useEffect(() => {
+    if (driver === null) return;
+    setReminderState(
+      new SyncMeta(driver).getBackupReminderState(Date.now(), member?.createdAt),
+    );
+  }, [driver, member?.createdAt]);
+
+  const handleChangeReminderInterval = useCallback(
+    (intervalDays: BackupReminderIntervalDays) => {
+      if (driver === null) return;
+      setReminderState(
+        new SyncMeta(driver).updateBackupReminderInterval(intervalDays, Date.now()),
+      );
+    },
+    [driver],
+  );
 
   /** 把当前账本的交易导出成 CSV 并拉起系统分享 */
   const handleExportCsv = useCallback(async () => {
@@ -111,9 +143,13 @@ export function BackupScreen({ onClose }: { onClose: () => void }): React.JSX.El
         mimeType: 'application/json',
         dialogTitle: '导出备份',
       });
+      // 只有 JSON 完整备份导出流程成功返回才重置提醒计时；CSV 导出不算完整备份。
+      // 注意：分享面板取消/结果由系统与目标 App 决定，仍提示用户确认文件已实际保存。
+      const nextReminder = new SyncMeta(driver).markBackupReminderExported(Date.now());
+      setReminderState(nextReminder);
       setFeedback({
         ok: true,
-        text: `已导出备份，共 ${countBackupRecords(backup)} 条记录。建议存到网盘或电脑上。`,
+        text: `已导出备份，共 ${countBackupRecords(backup)} 条记录。请确认文件已保存到网盘或电脑（定期提醒计时已更新）。`,
       });
     } catch (e) {
       setFeedback({ ok: false, text: `导出失败：${e instanceof Error ? e.message : String(e)}` });
@@ -223,6 +259,50 @@ export function BackupScreen({ onClose }: { onClose: () => void }): React.JSX.El
           </Pressable>
         </View>
 
+        {reminderState !== null && (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>定期备份提醒</Text>
+            <Text style={styles.cardDesc}>
+              按这台手机上的日期提醒你导出 JSON 完整备份；只在打开 App 或回到前台时检查，不推送系统通知。
+            </Text>
+            <Text style={styles.reminderSummary}>
+              {describeBackupReminderSummary(reminderState, Date.now())}
+            </Text>
+            <View style={styles.reminderOptions}>
+              {REMINDER_OPTIONS.map((option) => {
+                const active = reminderState.intervalDays === option.value;
+                return (
+                  <Pressable
+                    key={option.value}
+                    style={[styles.reminderOption, active && styles.reminderOptionActive]}
+                    onPress={() => handleChangeReminderInterval(option.value)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`定期备份提醒：${option.label}`}
+                  >
+                    <Text
+                      style={[
+                        styles.reminderOptionText,
+                        active && styles.reminderOptionTextActive,
+                      ]}
+                    >
+                      {active ? '✓ ' : ''}
+                      {option.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Text style={styles.cardDesc}>
+              上次导出完整备份：{formatLocalDateTime(reminderState.lastExportedAt)}
+              {reminderState.lastExportedAt === null ? '' : '（以导出流程完成返回为准，请确认文件已保存）'}
+            </Text>
+            <Text style={styles.cardDesc}>
+              提醒设置只保存在这台手机，不同步给对象，也不写进备份文件；导出 CSV 不会重置提醒。
+            </Text>
+          </View>
+        )}
+
         <View style={styles.card}>
           <Text style={styles.cardTitle}>从备份恢复</Text>
           <Text style={[styles.cardDesc, styles.warnDesc]}>
@@ -280,6 +360,40 @@ const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
     lineHeight: 18,
   },
   warnDesc: { color: COLORS.danger },
+  reminderSummary: {
+    fontSize: FONT_SIZE.sm,
+    color: COLORS.accentDark,
+    marginTop: SPACING.md,
+    lineHeight: 20,
+  },
+  reminderOptions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.sm,
+    marginTop: SPACING.sm,
+    marginBottom: SPACING.sm,
+  },
+  reminderOption: {
+    minHeight: MIN_TOUCH_SIZE,
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.md,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.background,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  reminderOptionActive: {
+    backgroundColor: COLORS.accent,
+    borderColor: COLORS.accent,
+  },
+  reminderOptionText: {
+    fontSize: FONT_SIZE.sm,
+    color: COLORS.textSecondary,
+  },
+  reminderOptionTextActive: {
+    color: COLORS.white,
+    fontWeight: '500',
+  },
 
   button: {
     height: MIN_TOUCH_SIZE + 4,

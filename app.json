@@ -13,6 +13,7 @@
     },
     "android": {
       "package": "com.ilife.ledger",
+      "versionCode": 1,
       "edgeToEdgeEnabled": true
     },
     "plugins": [
@@ -20,6 +21,11 @@
       "expo-sqlite",
       "expo-status-bar",
       "expo-secure-store"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "a79f7a0a-d949-48a6-a7d7-a7a5ba778b60"
+      }
+    }
   }
 }

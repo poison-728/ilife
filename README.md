@@ -39,24 +39,35 @@
 
 **验收结果**：上表列出的待验收项（含家庭账本 / AA、资产与目标、成员身份与昵称、清理临时成员、同步配置分享、时钟偏差提醒、深浅色主题）已于 2026-12-23 由用户在真机上确认通过。
 
-**还没验证的**：两台设备**同时**写同一个云盘分片文件（ETag 冲突自动重试）——需要第二台手机；EAS Build 出 APK。
+### 本轮新增（2026-12-28，当前排期第一阶段）
+
+- **定期备份提醒（代码与自动化完成，待真机验收）**：
+  - 入口：**我的 → 导出与备份 → 定期备份提醒**；可选 **每 7 天（默认）/ 每 14 天 / 每 30 天 / 关闭**。
+  - 到期且未在「稍后提醒」期间时，顶部出现提醒条，提供 **去备份**（直接打开备份弹窗）与 **3天后**（暂缓 3 天）。App 打开或回到前台时检查，不申请系统推送权限。
+  - 只有 **JSON 完整备份**导出流程成功返回才重置计时并更新「上次导出完整备份」；导出 CSV 不重置。计时以流程返回为准，仍需自行确认文件已实际保存到网盘/电脑。
+  - 提醒设置与计时存本机 `sync_meta.backup_reminder_state`，**不同步、不写进 JSON 备份、恢复备份后保留本机偏好**。无需新迁移（仍 v8）、无新依赖。
+  - 测试方式提醒：不要为触发提醒把系统时间往后调（会干扰同步 LWW）。设置切换、重启保留、导出计时重置可立即验；顶部提醒条自然出现需到到期日确认。
+- **B4 独立 APK 安装链路（云端已出首个 APK，待真机安装迁移验收）**：
+  - 新增 `eas.json`（`preview` 为 `distribution: internal` + `android.buildType: apk`，`cli.appVersionSource: local`）、`app.json` 明确 `android.versionCode: 1`，以及脚本 `eas:login` / `eas:whoami` / `build:apk`（固定 `eas-cli@28.5.0` 且走 `--non-interactive`，**不装进项目依赖**，依赖仍 16 个）。
+  - **2026-12-28 首次云端构建已成功**：EAS 项目 `@hong_m/ilife-ledger` 已创建并关联（`projectId` 已写进 `app.json`），云端签名 keystore 已生成；构建 `a8ef6a9d-e14e-4bd0-b009-3caace1075cb` 状态 `finished`（SDK 58，`0.1.0 (versionCode 1)`）。
+  - 首次构建结束时出现的 `spawn adb ENOENT / build command failed` **不是打包失败**：是 CLI 末尾询问是否在模拟器运行（答了 `yes`），而电脑没装 `adb`/模拟器导致自动安装失败。APK 早已构建成功。现在 `build:apk` 加了 `--non-interactive`，以后出包不会再问模拟器安装。
+  - 首次出包是在当前代码尚未 commit 时上传的工作区，所以 **APK 内已包含定期备份提醒代码**，即使详情页显示的基准 commit 仍是 `b9a9d76`。剩余步骤是手机安装、从 Expo Go 安全迁移与验证。
+
+**还没验证的**：两台设备**同时**写同一成员分片文件（B3）；独立 APK 在真机安装、迁移与双机使用（B4 最后一步）；定期备份提醒真机验收。
 
 > ✅ **成员昵称同步已确认正常**：成员表是本地表，昵称/头像由可同步的 `memberProfiles` 传递；两台手机升级并各同步后，对方账目显示昵称（2026-12-23 用户真机确认）。此前「对方暂时无法升级」的阻塞已解除；未升级的旧客户端仍会按成员 ID 回退。详见计划书 6.7。
 
-### 里程碑
+### 里程碑与后续排期（用户 2026-12-28 拍板顺序）
 
-| 阶段 | 状态 |
-| --- | --- |
-| M0 技术可行性验证 | ✅ 完成 |
-| M1 单人本地闭环 | ✅ 完成，真机验收通过 |
-| M1+ 完善（编辑/补记/首页改造/记账弹层/键盘互斥） | ✅ 完成，真机验收通过 |
-| M2 云盘同步接入界面 | ✅ 主流程已真机验收（含凭证文本分享、时钟偏差提醒）；两台设备同时写同一分片仍单列待验证 |
-| 追加：统计增强（周粒度 + 折线图）、搜索、日历、预算 | ✅ 完成，用户真机确认 |
-| M5 导出与备份 | ✅ 完成，导出与恢复演练均通过 |
-| M3 家庭账本 | ✅ 完成并真机验收（2026-12-23 用户确认，含两人 AA 分摊 → 自动记入个人账本、找回 / 切换旧成员身份） |
-| M4 资产页与账本目标 | ✅ 完成并真机验收（2026-12-23 用户确认） |
+| 顺序/阶段 | 范围 | 状态 |
+| --- | --- | --- |
+| 已完成 | M0、M1、M1+、M2 主流程、统计增强/搜索/日历/预算、M5、M3（含 AA 分摊与成员身份管理）、M4、深浅色主题 | ✅ 均已完成并真机验收（12-23 前确认） |
+| **第一阶段（当前）** | **B4 APK 安装链路 + 定期备份提醒** | 🟡 代码/脚本/自动化完成；备份提醒待真机验收，B4 待 Expo 登录出包并装机验收 |
+| **第二阶段** | **B3 同一成员分片并发验证**（同一成员身份的两台设备同时写同一 `<成员ID>-<年份>.json`，验证 412 冲突重试与收敛） | ⏳ 待办，排在第一阶段真机验收完成后 |
+| **第三阶段（M6）** | **真实使用观察期（2 周）**，记录同步稳定性、限流、对账一致性与定期备份执行情况 | ⏳ 待办，排在第二阶段后；起止日期在第一阶段后登记 |
+| 未排期 | AA 两人结算/还钱、桌面小组件、双视图并列等 | 本阶段不做，另行拍板后再进排期 |
 
-**代码量**：源码 67 文件（`src/` 65 + 入口 2），测试 24 文件 / 496 个通过（另有 5 个需真实坚果云凭证的端到端用例在未给环境变量时跳过）。
+**代码量**：源码 69 文件（`src/` 67 + 入口 2），测试 26 文件 / **509 个通过**（另有 5 个需真实坚果云凭证的端到端用例在未给环境变量时跳过）。
 
 ### 家庭 AA 分摊（2026-12-23，已真机验收）
 
@@ -110,7 +121,7 @@
 - **行为**：点选立即生效，不用重启；选择保存在本机 SQLite 的 `sync_meta.theme_preference`，不随云同步发给对方，也不是账本数据。跟随系统时由 `useColorScheme` 决定；手机系统不支持或未返回深色信息时按浅色处理。深色是暖棕黑底 + 提亮的强调色/收入/支出文字，不是简单反相；状态栏图标随主题切换明暗，同步错误提示条也有专门的深色底。
 - **实现**：`src/constants/theme.ts` 保留 `COLORS` 作为渲染期动态令牌，并新增 `LIGHT_COLORS` / `DARK_COLORS` 两套色板与 `themedStyles(createThemedStyles)` 样式工厂代理——全部 25 个有样式的 TSX 都改成按当前主题取浅/深两份样式，`StyleSheet.create` 不再在模块加载时固化浅色；`src/core/theme.tsx` 负责本机偏好读取/保存与 `ThemeProvider`，`App.tsx` 用其解析结果设置 `StatusBar`。`app.json` 的 `userInterfaceStyle` 改为 `automatic`。
 - **边界**：没有新增迁移（仍 v8）、同步实体、字段或依赖。偏好是每台手机自己的外观选择，不会因为对方切深色而变化；清除 App 数据会回到跟随系统。
-- **自动化**：`test/theme.test.ts` 8 个用例覆盖主题解析、手动优先系统、非法值回退、双色板令牌完整性、`COLORS` 动态切换、浅/深样式缓存与工厂隔离、本机偏好保存；`test/uiStyles.test.ts` 新增一个守卫，要求所有带样式表的 TSX 都走 `themedStyles`，防止以后又写回静态 `COLORS`。全量 **496 passed / 5 skipped（24 文件）**，`npm run typecheck` 零错误，Android bundle 通过（834 modules）；真机视觉已由用户确认（2026-12-23）。
+- **自动化**：`test/theme.test.ts` 8 个用例覆盖主题解析、手动优先系统、非法值回退、双色板令牌完整性、`COLORS` 动态切换、浅/深样式缓存与工厂隔离、本机偏好保存；`test/uiStyles.test.ts` 新增一个守卫，要求所有带样式表的 TSX 都走 `themedStyles`，防止以后又写回静态 `COLORS`。全量 **496 passed / 5 skipped（24 文件，当时口径）**，`npm run typecheck` 零错误，Android bundle 通过（834 modules）；真机视觉已由用户确认（2026-12-23）。
 - **真机验收步骤**：① 我的 → 深浅色主题 → 深色，当前页立即变暗、文字和卡片可读；② 依次打开明细、图表、记账、日历、预算、资产、目标、云同步、导出与备份，以及底部日期/分类选择弹层，确认背景、正文、按钮、输入框、图表、状态栏图标都随主题变化且无浅底白字/深色块遗留；③ 杀掉 App 重开仍保持深色；④ 切「浅色/跟随系统」，在系统切换深浅色时确认标题栏显示与实际一致；⑤ 让对方手机保持不变并同步，确认主题选择不串到对方，账目数据正常。
 
 ### M2 云盘同步现状（接手必读）
@@ -166,7 +177,7 @@ cd ilife
 npm install
 
 npm run typecheck    # 应零错误
-npm test             # 应 496 个通过（5 个真实云盘端到端用例跳过）
+npm test             # 应 509 个通过（5 个真实云盘端到端用例跳过）
 
 npx expo start       # 手机用 Expo Go 扫终端里的二维码
 ```
@@ -176,7 +187,8 @@ npx expo start       # 手机用 Expo Go 扫终端里的二维码
 ### 常用命令
 
 ```bash
-npm test                               # 全量测试（496 个通过，5 个端到端跳过）
+npm test                               # 全量测试（509 个通过，5 个端到端跳过）
+npx vitest run test/backupReminder.test.ts test/easConfig.test.ts  # 定期备份提醒与 EAS 配置专项
 npx vitest run test/split.test.ts      # 家庭 AA 分摊专项
 npx vitest run test/members.test.ts test/memberProfile.test.ts  # 成员显示、昵称修改与找回旧成员身份专项
 npx vitest run test/syncShare.test.ts   # 云同步配置分享文本的序列化 / 解析专项
@@ -185,8 +197,14 @@ npx vitest run test/theme.test.ts       # 深浅色色板、动态样式与本�
 npx vitest run test/domain.test.ts     # 只跑一个文件
 npx vitest                             # 监听模式
 
-# 验证能打包（不产生可安装的 APK）
+# 验证能打包（不产生可安装的 APK；Windows 沙箱下若 Hermes 报 Temp 权限错误，
+# 把 TMP/TEMP/TMPDIR 指到 node_modules/.cache/ilife-tmp 再跑）
 npx expo export --platform android --output-dir dist
+
+# B4：登录 Expo 并构建独立 APK（会交互询问创建项目与自动生成 keystore）
+npm run eas:login
+npm run eas:whoami
+npm run build:apk
 
 # 连真实坚果云跑端到端测试（不给环境变量时自动跳过）
 WEBDAV_URL='https://dav.jianguoyun.com/dav/' \
@@ -204,16 +222,17 @@ npx vitest run test/e2e.webdav.test.ts
 ```
 src/
 ├── constants/    纯常量：设计令牌（`theme.ts` 的浅/深色板与动态样式工厂）、分类/账户预设、UUID
-├── domain/       ★ 纯函数业务层（金额、余额、统计、分类层级、日期、预算口径、日历格子、搜索、账本目标、成员显示、家庭分摊），零依赖最好测
+├── domain/       ★ 纯函数业务层（金额、余额、统计、分类层级、日期、预算口径、日历格子、搜索、账本目标、成员显示、家庭分摊、backupReminder 备份提醒），零依赖最好测
 ├── db/           数据访问：驱动抽象、表结构与迁移（当前 v8）、repositories（业务查询）、备份、
-│                 syncStore（同步用存储）、syncState（ETag 缓存 + 上次同步时间）
+│                 syncStore（同步用存储）、syncState（ETag 缓存 + 上次同步时间 + 备份提醒本机状态）
 ├── sync/         ★ 同步层：LWW 合并、引擎（含 ETag 缓存）、WebDAV 后端、
 │                 credentials（凭证存取，expo-secure-store）、share（配置分享文本的纯函数）、clockSkew（时钟偏差判断）、errors（错误与偏差 → 可读中文）
 ├── core/         App 状态（DB 初始化、成员、账本、刷新计数器）+ sync.tsx（同步状态与调度）+ theme.tsx（主题上下文与本机偏好）
 ├── components/   NumberPad（自绘数字键盘）、DatePicker（自绘日历）、PieChart、TrendChart（自绘折线图）、
-│                 TransactionRow（账目行，明细与搜索共用，可显示记账人/付款人）、LedgerBar（明细日期行左侧的当前账本条）、TabBar、SyncBanner
+│                 TransactionRow（账目行，明细与搜索共用，可显示记账人/付款人）、LedgerBar（明细日期行左侧的当前账本条）、TabBar、SyncBanner、BackupReminderBanner
 └── screens/      15 个页面（记账/明细/统计/发现/我的 + 3 个管理页 + 云同步 + 预算 + 搜索 + 日历 + 导出备份 + 首次启动 + 资产 + 目标）
-test/             24 个测试文件
+test/             26 个测试文件
+eas.json          EAS Build 配置（preview = 可直装 APK，production 预留）
 docs/             M0 验证记录
 ```
 
@@ -272,6 +291,20 @@ Expo 会把它识别成 Expo Router 的路由目录。已改名为 `src/core/`�
 
 ---
 
+## B4：出独立 APK 与换机迁移
+
+**首个 APK 已出（2026-12-28）**：构建详情页 https://expo.dev/accounts/hong_m/projects/ilife-ledger/builds/a8ef6a9d-e14e-4bd0-b009-3caace1075cb （同一 Expo 账号 `hong_m` 登录可见）。首次构建已经关联项目并生成云端 keystore，后续重出包直接运行 `npm run build:apk`（已加 `--non-interactive`，不会再弹模拟器安装提示）。
+
+把本次 APK 下载链接（终端或 `npx eas-cli@28.5.0 build:view <构建ID>` 里的 `Application Archive URL`）发到安卓手机浏览器下载安装（系统提示时允许「安装未知应用」）；同一链接也可以发给对象。不需要电脑装 `adb` 或 Android Studio。
+3. **从 Expo Go 迁移数据（先做，别先卸载 Expo Go）**：
+   - 在 Expo Go 里先点「我的 → 云同步 → 立即同步」，再到「导出与备份」导出一份 JSON 备份保底。
+   - 打开新安装的「家庭账本」APK（它和 Expo Go 是不同应用，初始数据库为空），先用临时昵称进入 → 云同步填回同一套坚果云配置（可用「从分享文本导入」）并保存/立即同步 → 回到「我的 → 设置最下方 → 切换成员身份」选回原成员 → 再立即同步一次。
+   - 核对个人/家庭账本、昵称、成员贡献、资产和目标都正常后，**Expo Go 先保留一段时间别卸载**。
+4. **以后改代码要重新出包**：独立 APK 不会像 Expo Go 那样扫码热更新。再次 `npm run build:apk` 前把 `app.json` 里的 `expo.version` 和 `android.versionCode` 往上加（如 0.1.1 / 2），并继续用同一个 Expo 账号与 keystore 签名，否则 Android 不允许覆盖安装。
+5. B4 验收标准：两台手机都装上独立 APK、能离线记账并重新同步、各自身份与家庭账本数据一致。
+
+---
+
 ## 坚果云配置
 
 同步用的是坚果云 WebDAV（已实测支持 `If-Match` 条件写）。配置时：
@@ -309,10 +342,10 @@ Expo 会把它识别成 Expo Router 的路由目录。已改名为 `src/core/`�
 
 | # | 待验证 | 需要什么 | 怎么验 |
 | --- | --- | --- | --- |
-| B3 | 两台真机并发写同一文件 | 两台安卓设备 | 两台手机各记一笔 → 各自点「立即同步」→ 再互看 |
-| B4 | EAS Build 能否出 APK | Expo 账号 | 不阻塞开发 |
+| B3 | 两台真机并发写同一成员文件 | 两台安卓设备（同一成员身份） | 同一身份在两台设备同时各记一笔并几乎同时点「立即同步」，再互看并检查无记录丢失；排在第一阶段验收后 |
+| B4 | EAS Build 出 APK 并装机 | Expo 账号 | 配置与脚本已就绪；先 `npm run eas:login`，再 `npm run build:apk`，最后按上方迁移步骤验收 |
 
-常规双机同步主流程与凭证分享、时钟偏差提醒已通过真机验收；B3 指两台设备在同一时刻争写同一云盘分片，B4 指生成可安装 APK，这两项仍单列保留，不影响已验证的日常记账与同步流程。
+常规双机同步主流程（两人不同成员 ID 各写各的分片）与凭证分享、时钟偏差提醒已通过真机验收；B3 特指**同一成员身份**在两台设备争写同一个 `<成员ID>-<年份>.json`。
 
 ---
 

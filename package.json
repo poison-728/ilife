@@ -10,7 +10,10 @@
     "android": "expo start --android",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "eas:whoami": "npx --yes eas-cli@28.5.0 whoami",
+    "eas:login": "npx --yes eas-cli@28.5.0 login",
+    "build:apk": "npx --yes eas-cli@28.5.0 build -p android --profile preview --non-interactive"
   },
   "dependencies": {
     "expo": "~58.1.2",

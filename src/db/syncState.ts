@@ -10,11 +10,20 @@
 
 import type { SqliteDriver } from './driver';
 import type { EtagCache } from '../sync/types';
+import {
+  markBackupExported,
+  parseBackupReminderState,
+  setBackupReminderInterval,
+  snoozeBackupReminder,
+  type BackupReminderIntervalDays,
+  type BackupReminderState,
+} from '../domain/backupReminder';
 
 const LAST_SYNCED_AT = 'last_synced_at';
 const CURRENT_LEDGER = 'current_ledger_uuid';
 const DISMISSED_FAMILY = 'dismissed_family_ledgers';
 const THEME_PREFERENCE = 'theme_preference';
+const BACKUP_REMINDER = 'backup_reminder_state';
 
 export class SqliteEtagCache implements EtagCache {
   constructor(private readonly db: SqliteDriver) {}
@@ -139,5 +148,51 @@ export class SyncMeta {
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
       [THEME_PREFERENCE, value],
     );
+  }
+
+  /**
+   * 定期备份提醒偏好与计时。首次读取会把计时起点落库，
+   * 保证后续读取不会因为「当前时间」变化而把起点不断往后推。
+   */
+  getBackupReminderState(now: number = Date.now(), initialBaselineAt?: number): BackupReminderState {
+    const row = this.db.get<{ value: string }>(
+      `SELECT value FROM sync_meta WHERE key = ?`,
+      [BACKUP_REMINDER],
+    );
+    const state = parseBackupReminderState(row?.value, now, initialBaselineAt);
+    if (row === null || JSON.stringify(state) !== row.value) {
+      // 首次写入固定计时起点；损坏或缺字段的值顺带修复，避免下次按新的 now 漂移。
+      this.saveBackupReminderState(state);
+    }
+    return state;
+  }
+
+  saveBackupReminderState(state: BackupReminderState): void {
+    this.db.run(
+      `INSERT INTO sync_meta (key, value) VALUES (?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      [BACKUP_REMINDER, JSON.stringify(state)],
+    );
+  }
+
+  updateBackupReminderInterval(
+    intervalDays: BackupReminderIntervalDays,
+    now: number = Date.now(),
+  ): BackupReminderState {
+    const next = setBackupReminderInterval(this.getBackupReminderState(now), intervalDays);
+    this.saveBackupReminderState(next);
+    return next;
+  }
+
+  markBackupReminderExported(now: number = Date.now()): BackupReminderState {
+    const next = markBackupExported(this.getBackupReminderState(now), now);
+    this.saveBackupReminderState(next);
+    return next;
+  }
+
+  snoozeBackupReminder(now: number = Date.now(), days?: number): BackupReminderState {
+    const next = snoozeBackupReminder(this.getBackupReminderState(now), now, days);
+    this.saveBackupReminderState(next);
+    return next;
   }
 }

@@ -9,10 +9,12 @@ import { AppProvider, useApp } from './src/core/context';
 import { SyncProvider } from './src/core/sync';
 import { ThemeProvider, useTheme } from './src/core/theme';
 import { FamilyLedgerBanner } from './src/components/FamilyLedgerBanner';
+import { BackupReminderBanner } from './src/components/BackupReminderBanner';
 import { SyncBanner } from './src/components/SyncBanner';
 import { TabBar, type TabKey } from './src/components/TabBar';
 import { COLORS, FONT_SIZE, SPACING, themedStyles, type ThemeColors } from './src/constants/theme';
 import type { Transaction } from './src/domain/types';
+import { BackupScreen } from './src/screens/BackupScreen';
 import { DiscoverScreen } from './src/screens/DiscoverScreen';
 import { EntryScreen } from './src/screens/EntryScreen';
 import { FirstRunScreen } from './src/screens/FirstRunScreen';
@@ -26,6 +28,13 @@ function Root(): React.JSX.Element {
   /** 记账页是否打开；非 null 时为编辑中的账目 */
   const [entryOpen, setEntryOpen] = useState(false);
   const [editing, setEditing] = useState<Transaction | null>(null);
+  const [backupOpen, setBackupOpen] = useState(false);
+  const [backupBannerTick, setBackupBannerTick] = useState(0);
+
+  const closeBackup = () => {
+    setBackupOpen(false);
+    setBackupBannerTick((n) => n + 1);
+  };
 
   if (!ready) {
     return (
@@ -59,6 +68,11 @@ function Root(): React.JSX.Element {
       <SyncBanner />
       {/* 对方建了家庭账本：只提示不自动切，自动切会让人记错账本 */}
       <FamilyLedgerBanner />
+      {/* 定期备份提醒：到期才出现，不随云同步，不打扰未配置备份的新用户 */}
+      <BackupReminderBanner
+        refreshToken={backupBannerTick}
+        onOpenBackup={() => setBackupOpen(true)}
+      />
       {/* 当前账本入口收在明细页日期栏左侧；记账页另有账本提示，「我的」有完整账本卡片 */}
       <View style={styles.body}>
         {tab === 'home' && (
@@ -89,6 +103,14 @@ function Root(): React.JSX.Element {
           <EntryScreen editing={editing} onClose={closeEntry} />
         </SafeAreaView>
       </Modal>
+
+      {backupOpen && (
+        <Modal visible animationType="slide" onRequestClose={closeBackup}>
+          <SafeAreaView style={styles.root}>
+            <BackupScreen onClose={closeBackup} />
+          </SafeAreaView>
+        </Modal>
+      )}
     </SafeAreaView>
   );
 }
