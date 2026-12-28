@@ -47,7 +47,7 @@
   - 只有 **JSON 完整备份**导出流程成功返回才重置计时并更新「上次导出完整备份」；导出 CSV 不重置。计时以流程返回为准，仍需自行确认文件已实际保存到网盘/电脑。
   - 提醒设置与计时存本机 `sync_meta.backup_reminder_state`，**不同步、不写进 JSON 备份、恢复备份后保留本机偏好**。无需新迁移（仍 v8）、无新依赖。
   - 测试方式提醒：不要为触发提醒把系统时间往后调（会干扰同步 LWW）。设置切换、重启保留、导出计时重置可立即验；顶部提醒条自然出现需到到期日确认。
-- **B4 独立 APK 安装链路（云端已出首个 APK，待真机安装迁移验收）**：
+- **B4 独立 APK 安装链路（`Instant` 新名称图标 APK 已出，待真机安装迁移验收）**：
   - 新增 `eas.json`（`preview` 为 `distribution: internal` + `android.buildType: apk`，`cli.appVersionSource: local`）、`app.json` 明确 `android.versionCode: 1`，以及脚本 `eas:login` / `eas:whoami` / `build:apk`（固定 `eas-cli@28.5.0` 且走 `--non-interactive`，**不装进项目依赖**，依赖仍 16 个）。
   - **2026-12-28 首次云端构建已成功**：EAS 项目 `@hong_m/ilife-ledger` 已创建并关联（`projectId` 已写进 `app.json`），云端签名 keystore 已生成；构建 `a8ef6a9d-e14e-4bd0-b009-3caace1075cb` 状态 `finished`（SDK 58，`0.1.0 (versionCode 1)`）。
   - 首次构建结束时出现的 `spawn adb ENOENT / build command failed` **不是打包失败**：是 CLI 末尾询问是否在模拟器运行（答了 `yes`），而电脑没装 `adb`/模拟器导致自动安装失败。APK 早已构建成功。现在 `build:apk` 加了 `--non-interactive`，以后出包不会再问模拟器安装。
@@ -67,7 +67,7 @@
 | **第三阶段（M6）** | **真实使用观察期（2 周）**，记录同步稳定性、限流、对账一致性与定期备份执行情况 | ⏳ 待办，排在第二阶段后；起止日期在第一阶段后登记 |
 | 未排期 | AA 两人结算/还钱、桌面小组件、双视图并列等 | 本阶段不做，另行拍板后再进排期 |
 
-**代码量**：源码 69 文件（`src/` 67 + 入口 2），测试 26 文件 / **509 个通过**（另有 5 个需真实坚果云凭证的端到端用例在未给环境变量时跳过）。
+**代码量**：源码 69 文件（`src/` 67 + 入口 2），测试 26 文件 / **510 个通过**（另有 5 个需真实坚果云凭证的端到端用例在未给环境变量时跳过）。
 
 ### 家庭 AA 分摊（2026-12-23，已真机验收）
 
@@ -177,7 +177,7 @@ cd ilife
 npm install
 
 npm run typecheck    # 应零错误
-npm test             # 应 509 个通过（5 个真实云盘端到端用例跳过）
+npm test             # 应 510 个通过（5 个真实云盘端到端用例跳过）
 
 npx expo start       # 手机用 Expo Go 扫终端里的二维码
 ```
@@ -187,7 +187,7 @@ npx expo start       # 手机用 Expo Go 扫终端里的二维码
 ### 常用命令
 
 ```bash
-npm test                               # 全量测试（509 个通过，5 个端到端跳过）
+npm test                               # 全量测试（510 个通过，5 个端到端跳过）
 npx vitest run test/backupReminder.test.ts test/easConfig.test.ts  # 定期备份提醒与 EAS 配置专项
 npx vitest run test/split.test.ts      # 家庭 AA 分摊专项
 npx vitest run test/members.test.ts test/memberProfile.test.ts  # 成员显示、昵称修改与找回旧成员身份专项
@@ -293,12 +293,22 @@ Expo 会把它识别成 Expo Router 的路由目录。已改名为 `src/core/`�
 
 ## B4：出独立 APK 与换机迁移
 
-**首个 APK 已出（2026-12-28）**：构建详情页 https://expo.dev/accounts/hong_m/projects/ilife-ledger/builds/a8ef6a9d-e14e-4bd0-b009-3caace1075cb （同一 Expo 账号 `hong_m` 登录可见）。首次构建已经关联项目并生成云端 keystore，后续重出包直接运行 `npm run build:apk`（已加 `--non-interactive`，不会再弹模拟器安装提示）。
+**名称与图标（2026-12-28 起）**：
+- 桌面显示名从「家庭账本」改为 **`Instant`**，版本号升为 **`0.1.1` / `versionCode 2`**；包名仍是 `com.ilife.ledger`（覆盖安装数据保留，云同步目录不变）。
+- 极简文字图标：暖米白底 `#F8F6F3` + 靛蓝 `#5C6BC0` 几何衬线大写字母 `I`（`Instant` 首字母）。
+  - `assets/icon.png`：1024×1024 不透明方底主图标（铺满正方形，不自带圆角）。
+  - `assets/adaptive-icon.png`：1024×1024 透明前景，字母 `I` 收在中央安全区内。
+  - `assets/adaptive-icon-monochrome.png`：1024×1024 透明单色层，供 Android 13+ 主题图标使用。
+  - 配在 `app.json` 的 `expo.icon` 与 `expo.android.adaptiveIcon`（含 `backgroundColor`）；改完必须重新 `npm run build:apk` 才生效，Expo Go 图标不会变。
+
+**当前推荐安装包：`Instant` 0.1.1（versionCode 2）**：构建 `4c4b3118-cfec-48a5-9a03-8d3ac38ee10f`，状态 `finished`（2026-12-28 11:06 完成）。详情页：https://expo.dev/accounts/hong_m/projects/ilife-ledger/builds/4c4b3118-cfec-48a5-9a03-8d3ac38ee10f （同一 Expo 账号 `hong_m` 登录可见）。
+- 本包同时包含：**桌面名 `Instant`、暖米白+靛蓝 `I` 图标、首次欢迎页「欢迎使用 Instant」、定期备份提醒**。中途过渡构建 `a8ef6a9d…`（旧名「家庭账本」）和 `72438485…`（旧欢迎页文案）不用装。
+- 签名与包名不变：若已装过首个 `家庭账本` 测试包，**直接下载本包覆盖安装即可保留数据**；没装过则直接装本包。云端 keystore 已固定，后续重出包直接运行 `npm run build:apk`（`--non-interactive`，不会再弹模拟器安装提示；改原生配置/版本号时记得递增 `versionCode`）。
 
 把本次 APK 下载链接（终端或 `npx eas-cli@28.5.0 build:view <构建ID>` 里的 `Application Archive URL`）发到安卓手机浏览器下载安装（系统提示时允许「安装未知应用」）；同一链接也可以发给对象。不需要电脑装 `adb` 或 Android Studio。
 3. **从 Expo Go 迁移数据（先做，别先卸载 Expo Go）**：
    - 在 Expo Go 里先点「我的 → 云同步 → 立即同步」，再到「导出与备份」导出一份 JSON 备份保底。
-   - 打开新安装的「家庭账本」APK（它和 Expo Go 是不同应用，初始数据库为空），先用临时昵称进入 → 云同步填回同一套坚果云配置（可用「从分享文本导入」）并保存/立即同步 → 回到「我的 → 设置最下方 → 切换成员身份」选回原成员 → 再立即同步一次。
+   - 打开新安装的 **`Instant`** APK（0.1.1 起桌面名改为 `Instant`，图标为暖米白底靛蓝 `I`；它和 Expo Go 是不同应用，初始数据库为空），先用临时昵称进入 → 云同步填回同一套坚果云配置（可用「从分享文本导入」）并保存/立即同步 → 回到「我的 → 设置最下方 → 切换成员身份」选回原成员 → 再立即同步一次。
    - 核对个人/家庭账本、昵称、成员贡献、资产和目标都正常后，**Expo Go 先保留一段时间别卸载**。
 4. **以后改代码要重新出包**：独立 APK 不会像 Expo Go 那样扫码热更新。再次 `npm run build:apk` 前把 `app.json` 里的 `expo.version` 和 `android.versionCode` 往上加（如 0.1.1 / 2），并继续用同一个 Expo 账号与 keystore 签名，否则 Android 不允许覆盖安装。
 5. B4 验收标准：两台手机都装上独立 APK、能离线记账并重新同步、各自身份与家庭账本数据一致。

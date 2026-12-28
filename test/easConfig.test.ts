@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -32,10 +32,34 @@ describe('B4 EAS 安卓 APK 构建配置', () => {
     const app = JSON.parse(readFileSync(join(ROOT, 'app.json'), 'utf8'));
     expect(app.expo.android.package).toBe('com.ilife.ledger');
     expect(Number.isInteger(app.expo.android.versionCode)).toBe(true);
-    expect(app.expo.android.versionCode).toBeGreaterThanOrEqual(1);
+    expect(app.expo.android.versionCode).toBeGreaterThanOrEqual(2);
     // 首次 EAS 构建已创建的 EAS 项目关联不能丢，否则后续可能建到另一个项目下
     expect(app.expo.extra.eas.projectId).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
     );
+  });
+
+  it('App 名称与图标配置完整，图标为 1024×1024 正方形 PNG', () => {
+    const app = JSON.parse(readFileSync(join(ROOT, 'app.json'), 'utf8')).expo;
+    expect(app.name).toBe('Instant');
+    expect(app.android.package).toBe('com.ilife.ledger');
+
+    const iconPaths = [
+      app.icon,
+      app.android.adaptiveIcon.foregroundImage,
+      app.android.adaptiveIcon.monochromeImage,
+    ];
+    expect(app.android.adaptiveIcon.backgroundColor).toBe('#F8F6F3');
+    for (const relPath of iconPaths) {
+      const fullPath = join(ROOT, relPath);
+      expect(existsSync(fullPath)).toBe(true);
+      const buf = readFileSync(fullPath);
+      // PNG 固定签名 + IHDR 中宽/高各 4 字节大端整数
+      expect(buf.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+      expect(buf.readUInt32BE(16)).toBe(1024);
+      expect(buf.readUInt32BE(20)).toBe(1024);
+      // 色彩类型 6 = RGBA（保留透明通道，安卓自适应前景需要）
+      expect(buf[25]).toBe(6);
+    }
   });
 });

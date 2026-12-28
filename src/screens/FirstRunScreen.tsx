@@ -20,7 +20,8 @@ export function FirstRunScreen(): React.JSX.Element {
     <SafeAreaView style={styles.container}>
       <View style={styles.content}>
         <Text style={styles.emoji}>📒</Text>
-        <Text style={styles.title}>欢迎使用家庭账本</Text>
+        {/* 与 app.json 的 expo.name 保持一致 */}
+        <Text style={styles.title}>欢迎使用 Instant</Text>
         <Text style={styles.subtitle}>
           先起个昵称。记的每一笔账都会标上这个名字，{'\n'}以后和家人一起记时一眼能看出谁记的。
         </Text>

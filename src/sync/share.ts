@@ -49,7 +49,7 @@ export function serializeSyncShare(credentials: WebDavCredentials): string {
     encodeURIComponent(clean.password),
   ].join('|');
   return [
-    'ilife 家庭账本 · 云同步配置（含应用密码明文，仅发给对方，请勿公开）',
+    'Instant · 云同步配置（含应用密码明文，仅发给对方，请勿公开）',
     '请在另一台手机的「我的 → 云同步 → 从分享文本导入」里粘贴下面这一行：',
     `${SYNC_SHARE_PREFIX}${payload}`,
   ].join('\n');

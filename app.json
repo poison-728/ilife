@@ -1,8 +1,9 @@
 {
   "expo": {
-    "name": "家庭账本",
+    "name": "Instant",
     "slug": "ilife-ledger",
-    "version": "0.1.0",
+    "version": "0.1.1",
+    "icon": "./assets/icon.png",
     "orientation": "portrait",
     "scheme": "ilife",
     "userInterfaceStyle": "automatic",
@@ -13,8 +14,13 @@
     },
     "android": {
       "package": "com.ilife.ledger",
-      "versionCode": 1,
-      "edgeToEdgeEnabled": true
+      "versionCode": 2,
+      "edgeToEdgeEnabled": true,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#F8F6F3",
+        "monochromeImage": "./assets/adaptive-icon-monochrome.png"
+      }
     },
     "plugins": [
       "expo-sharing",
