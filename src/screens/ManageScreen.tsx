@@ -23,10 +23,14 @@ import {
   normalizeLedgerName,
 } from '../domain/ledger';
 import {
+  DEFAULT_MEMBER_AVATAR,
+  MEMBER_AVATAR_OPTIONS,
   MEMBER_NICKNAME_MAX,
   familyMemberDisplays,
   memberIdentityCandidates,
+  normalizeMemberAvatar,
   normalizeMemberNickname,
+  pickRandomMemberAvatar,
   type MemberIdentityCandidate,
 } from '../domain/members';
 import { formatCents } from '../domain/money';
@@ -66,6 +70,7 @@ export function ManageScreen(): React.JSX.Element {
     setLedgerUuid,
     createFamilyLedger,
     updateMyNickname,
+    updateMyAvatar,
     switchMember,
     removeMember,
   } = useApp();
@@ -89,6 +94,10 @@ export function ManageScreen(): React.JSX.Element {
   const [editingNickname, setEditingNickname] = useState(false);
   const [nicknameInput, setNicknameInput] = useState('');
   const [nicknameError, setNicknameError] = useState<string | null>(null);
+  const [choosingAvatar, setChoosingAvatar] = useState(false);
+  const [avatarDraft, setAvatarDraft] = useState(DEFAULT_MEMBER_AVATAR);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const [avatarNotice, setAvatarNotice] = useState<string | null>(null);
   const [choosingMember, setChoosingMember] = useState(false);
   const [choosingTheme, setChoosingTheme] = useState(false);
 
@@ -117,6 +126,10 @@ export function ManageScreen(): React.JSX.Element {
     setEditingNickname(false);
     setNicknameInput('');
     setNicknameError(null);
+    setChoosingAvatar(false);
+    setAvatarDraft(DEFAULT_MEMBER_AVATAR);
+    setAvatarError(null);
+    setAvatarNotice(null);
     setChoosingMember(false);
   }, [member?.id]);
 
@@ -143,9 +156,49 @@ export function ManageScreen(): React.JSX.Element {
 
   const startEditNickname = () => {
     setChoosingMember(false);
+    setChoosingAvatar(false);
+    setAvatarError(null);
     setNicknameInput(member?.nickname ?? '');
     setNicknameError(null);
     setEditingNickname(true);
+  };
+
+  const startChooseAvatar = () => {
+    setEditingNickname(false);
+    setNicknameInput('');
+    setNicknameError(null);
+    setChoosingMember(false);
+    setAvatarDraft(normalizeMemberAvatar(member?.avatar ?? '') ?? DEFAULT_MEMBER_AVATAR);
+    setAvatarError(null);
+    setAvatarNotice(null);
+    setChoosingAvatar(true);
+  };
+
+  const cancelChooseAvatar = () => {
+    setChoosingAvatar(false);
+    setAvatarDraft(DEFAULT_MEMBER_AVATAR);
+    setAvatarError(null);
+  };
+
+  const toggleChoosingAvatar = () => {
+    if (choosingAvatar) cancelChooseAvatar();
+    else startChooseAvatar();
+  };
+
+  const handleRandomAvatar = () => {
+    setAvatarDraft((current) => pickRandomMemberAvatar(current));
+    setAvatarError(null);
+  };
+
+  const handleSaveAvatar = () => {
+    if (!updateMyAvatar(avatarDraft)) {
+      setAvatarError('头像保存失败，请稍后再试');
+      return;
+    }
+    setChoosingAvatar(false);
+    setAvatarDraft(DEFAULT_MEMBER_AVATAR);
+    setAvatarError(null);
+    setAvatarNotice('头像已更新，云同步后对方手机也会看到。');
   };
 
   const toggleChoosingMember = () => {
@@ -154,6 +207,8 @@ export function ManageScreen(): React.JSX.Element {
       setEditingNickname(false);
       setNicknameInput('');
       setNicknameError(null);
+      setChoosingAvatar(false);
+      setAvatarError(null);
     }
     setChoosingMember(next);
   };
@@ -319,23 +374,46 @@ export function ManageScreen(): React.JSX.Element {
       {/* 成员 */}
       <View style={styles.card}>
         <View style={styles.memberRow}>
-          <Text style={styles.avatar}>{member?.avatar ?? '🙂'}</Text>
+          <Pressable
+            style={[styles.avatarButton, choosingAvatar && styles.avatarButtonActive]}
+            onPress={toggleChoosingAvatar}
+            disabled={member === null}
+            accessibilityRole="button"
+            accessibilityLabel="更换我的头像"
+          >
+            <Text style={styles.avatarEmoji}>{member?.avatar ?? DEFAULT_MEMBER_AVATAR}</Text>
+          </Pressable>
           <View style={styles.memberInfo}>
-            <Text style={styles.nickname}>{member?.nickname ?? '未命名'}</Text>
-            <Text style={styles.memberSub}>记账人标识 · {member?.id.slice(0, 8) ?? '-'}</Text>
+            <Text style={styles.nickname} numberOfLines={1}>{member?.nickname ?? '未命名'}</Text>
+            <Text style={styles.memberSub} numberOfLines={1}>记账人标识 · {member?.id.slice(0, 8) ?? '-'}</Text>
           </View>
-          {!editingNickname && (
-            <Pressable
-              style={styles.nicknameEditBtn}
-              onPress={startEditNickname}
-              disabled={member === null}
-              accessibilityRole="button"
-              accessibilityLabel="修改我的昵称"
-            >
-              <Text style={styles.nicknameEditBtnText}>修改昵称</Text>
-            </Pressable>
+          {!editingNickname && !choosingAvatar && (
+            <View style={styles.memberActionBtns}>
+              <Pressable
+                style={[styles.nicknameEditBtn, styles.compactEditBtn]}
+                onPress={startChooseAvatar}
+                disabled={member === null}
+                accessibilityRole="button"
+                accessibilityLabel="换头像"
+              >
+                <Text style={styles.nicknameEditBtnText}>换头像</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.nicknameEditBtn, styles.compactEditBtn]}
+                onPress={startEditNickname}
+                disabled={member === null}
+                accessibilityRole="button"
+                accessibilityLabel="修改我的昵称"
+              >
+                <Text style={styles.nicknameEditBtnText}>修改昵称</Text>
+              </Pressable>
+            </View>
           )}
         </View>
+
+        {avatarNotice !== null && !choosingAvatar && (
+          <Text style={styles.avatarNotice}>{avatarNotice}</Text>
+        )}
 
         {editingNickname && (
           <View style={styles.nicknameForm}>
@@ -376,6 +454,74 @@ export function ManageScreen(): React.JSX.Element {
                 accessibilityLabel="保存新昵称"
               >
                 <Text style={styles.nicknameBtnPrimaryText}>保存</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
+
+        {choosingAvatar && (
+          <View style={styles.avatarForm}>
+            <View style={styles.avatarPreviewRow}>
+              <View style={styles.avatarPreviewCircle}>
+                <Text style={styles.avatarPreviewEmoji}>{avatarDraft}</Text>
+              </View>
+              <View style={styles.avatarPreviewInfo}>
+                <Text style={styles.avatarPreviewTitle}>选择新头像</Text>
+                <Text style={styles.nicknameHint}>
+                  只改头像，不改昵称、成员 ID 和已有账目的归属；不弹键盘，点选后按「保存头像」生效。
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.avatarGrid}>
+              {MEMBER_AVATAR_OPTIONS.map((option) => {
+                const active = avatarDraft === option;
+                return (
+                  <Pressable
+                    key={option}
+                    style={[styles.avatarOption, active && styles.avatarOptionActive]}
+                    onPress={() => {
+                      setAvatarDraft(option);
+                      setAvatarError(null);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`选择头像 ${option}`}
+                  >
+                    <Text style={styles.avatarOptionEmoji}>{option}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {avatarError !== null && (
+              <Text style={[styles.nicknameHint, styles.nicknameError]}>{avatarError}</Text>
+            )}
+
+            <View style={styles.avatarActions}>
+              <Pressable
+                style={[styles.nicknameBtn, styles.nicknameBtnGhost]}
+                onPress={handleRandomAvatar}
+                accessibilityRole="button"
+                accessibilityLabel="随机换一个头像"
+              >
+                <Text style={styles.nicknameBtnGhostText}>随机一个</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.nicknameBtn, styles.nicknameBtnGhost]}
+                onPress={cancelChooseAvatar}
+                accessibilityRole="button"
+                accessibilityLabel="取消修改头像"
+              >
+                <Text style={styles.nicknameBtnGhostText}>取消</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.nicknameBtn, styles.nicknameBtnPrimary]}
+                onPress={handleSaveAvatar}
+                accessibilityRole="button"
+                accessibilityLabel="保存新头像"
+              >
+                <Text style={styles.nicknameBtnPrimaryText}>保存头像</Text>
               </Pressable>
             </View>
           </View>
@@ -757,8 +903,70 @@ const createThemedStyles = (COLORS: ThemeColors) => StyleSheet.create({
   },
 
   memberRow: { flexDirection: 'row', alignItems: 'center' },
-  avatar: { fontSize: 36, marginRight: SPACING.md },
+  avatarButton: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: COLORS.bgAlt,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: SPACING.md,
+    borderWidth: 2,
+    borderColor: COLORS.border,
+  },
+  avatarButtonActive: { borderColor: COLORS.accent },
+  avatarEmoji: { fontSize: 28 },
   memberInfo: { flex: 1 },
+  memberActionBtns: { flexDirection: 'row', alignItems: 'center' },
+  compactEditBtn: { paddingHorizontal: 6, marginLeft: 2 },
+  avatarNotice: { fontSize: FONT_SIZE.xs, color: COLORS.accentDark, marginTop: SPACING.xs, lineHeight: 18 },
+  avatarForm: {
+    marginTop: SPACING.sm,
+    paddingTop: SPACING.sm,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+  },
+  avatarPreviewRow: { flexDirection: 'row', alignItems: 'center', marginBottom: SPACING.sm },
+  avatarPreviewCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: COLORS.bgAlt,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: SPACING.md,
+  },
+  avatarPreviewEmoji: { fontSize: 28 },
+  avatarPreviewInfo: { flex: 1 },
+  avatarPreviewTitle: { fontSize: FONT_SIZE.md, color: COLORS.text, fontWeight: '500' },
+  avatarGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: SPACING.sm,
+    marginTop: SPACING.xs,
+  },
+  avatarOption: {
+    width: '15.5%',
+    minHeight: MIN_TOUCH_SIZE,
+    borderRadius: RADIUS.sm,
+    backgroundColor: COLORS.bgAlt,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: COLORS.bgAlt,
+  },
+  avatarOptionActive: {
+    borderColor: COLORS.accent,
+    backgroundColor: COLORS.surfaceAlt,
+  },
+  avatarOptionEmoji: { fontSize: 22 },
+  avatarActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: SPACING.sm,
+    marginTop: SPACING.md,
+  },
   nickname: { fontSize: FONT_SIZE.xl, fontWeight: '500', color: COLORS.text },
   memberSub: { fontSize: FONT_SIZE.xs, color: COLORS.textTertiary, marginTop: 2 },
   nicknameEditBtn: {

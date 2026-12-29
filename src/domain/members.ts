@@ -11,6 +11,44 @@ import type { Ledger, Member, MemberProfile, Transaction } from './types';
 /** 昵称上限，和首次启动输入框的 maxLength 保持一致 */
 export const MEMBER_NICKNAME_MAX = 12;
 
+/** 新成员的默认头像。 */
+export const DEFAULT_MEMBER_AVATAR = '🙂';
+
+/**
+ * 可选头像池（36 款 Emoji）。
+ *
+ * 头像直接存 `member_profiles.avatar` 这个短字符串：同步与 JSON 备份早已带上它，
+ * 不需要新迁移，也不会像大图 Base64 那样把云同步分片撑大。
+ * 用固定预设而不是任意文本输入：不会出现超长字符串把成员标签挤坏，也不弹系统键盘。
+ */
+export const MEMBER_AVATAR_OPTIONS: readonly string[] = Object.freeze([
+  '🙂', '😊', '😎', '🥳', '😄', '🤗',
+  '😌', '🥰', '😺', '😼', '🤩', '🫡',
+  '🐶', '🐱', '🐰', '🦊', '🐻', '🐼',
+  '🐨', '🐯', '🦁', '🐸', '🐵', '🐧',
+  '🌸', '🌻', '🍓', '🍊', '☕', '🧋',
+  '🎮', '🎧', '🎨', '✨', '🔥', '🍀',
+]);
+
+/** 校验头像是否为内置预设之一；不在预设内（含空串或超长串）返回 null。 */
+export function normalizeMemberAvatar(raw: string): string | null {
+  const avatar = raw.trim();
+  return MEMBER_AVATAR_OPTIONS.includes(avatar) ? avatar : null;
+}
+
+/** 「随机一个」：尽量不与当前头像相同；可注入随机数函数便于测试。 */
+export function pickRandomMemberAvatar(
+  currentAvatar: string | null | undefined,
+  random: () => number = Math.random,
+): string {
+  const filtered = MEMBER_AVATAR_OPTIONS.filter((option) => option !== currentAvatar);
+  const pool = filtered.length > 0 ? filtered : MEMBER_AVATAR_OPTIONS;
+  const sample = random();
+  const safe = Number.isFinite(sample) ? Math.min(Math.max(sample, 0), 0.999999999) : 0;
+  const index = Math.floor(safe * pool.length);
+  return pool[index]!;
+}
+
 /**
  * 校验并规整成员昵称。
  *

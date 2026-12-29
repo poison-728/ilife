@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { SqliteDriver, SqlParam } from '../src/db/driver';
 import { backfillMemberProfiles } from '../src/db/backfill';
+import { BackupRepository } from '../src/db/backup';
 import { Repositories } from '../src/db/repositories';
 import { migrate, SCHEMA_VERSION } from '../src/db/schema';
 import { SqliteSyncStore } from '../src/db/syncStore';
@@ -13,6 +14,8 @@ import {
   serializeChangeFile,
 } from '../src/sync/changeFile';
 import { ENTITY_TYPES } from '../src/sync/types';
+import { mergeEntities } from '../src/sync/merge';
+import { memberDisplay } from '../src/domain/members';
 import { buildTransactionCsvRows, type CsvLookups } from '../src/domain/export';
 import type {
   Account,
@@ -381,6 +384,186 @@ describe('修改我的昵称：本机成员与同步资料一起更新', () => {
     expect(repo.getMe()?.nickname).toBe('旧名字');
     expect(repo.getMemberProfile(MEMBER_A)?.nickname).toBe('旧名字');
     expect(repo.getMemberProfile(MEMBER_A)?.updatedAt).toBe(NOW);
+  });
+});
+
+describe('修改我的头像：本机与同步资料一起更新', () => {
+  function seedMe(repo: Repositories, nickname = '苗苗', avatar = '🙂'): void {
+    repo.saveMe({
+      id: MEMBER_A,
+      nickname,
+      avatar,
+      isMe: true,
+      createdAt: NOW - 10000,
+    });
+  }
+
+  it('同一事务更新本地 members 与同步 member_profiles，保留 ID/昵称/创建时间且 LWW 时间前进', async () => {
+    const db = new NodeSqliteDriver();
+    migrate(db);
+    const repo = new Repositories(db);
+    seedMe(repo);
+    repo.saveMemberProfile({
+      ...profile(MEMBER_A, '旧资料名', NOW + 500),
+      avatar: '🙂',
+    });
+
+    const updated = repo.updateMyAvatar(MEMBER_A, ' 🐼 ', NOW);
+
+    expect(updated).toEqual({
+      id: MEMBER_A,
+      nickname: '苗苗',
+      avatar: '🐼',
+      isMe: true,
+      createdAt: NOW - 10000,
+    });
+    expect(repo.getMe()).toEqual(updated);
+    expect(repo.getMemberProfile(MEMBER_A)).toMatchObject({
+      uuid: MEMBER_A,
+      memberId: MEMBER_A,
+      nickname: '苗苗',
+      avatar: '🐼',
+      updatedAt: NOW + 501,
+      deletedAt: null,
+    });
+    expect(repo.listMemberProfiles()).toHaveLength(1);
+
+    const synced = await new SqliteSyncStore(db).readAll('memberProfiles');
+    expect(synced).toHaveLength(1);
+    expect((synced[0] as MemberProfile).avatar).toBe('🐼');
+  });
+
+  it('同一毫秒连续换头像 updatedAt 严格递增；换完再改名不会把头像冲掉', () => {
+    const db = new NodeSqliteDriver();
+    migrate(db);
+    const repo = new Repositories(db);
+    seedMe(repo);
+
+    repo.updateMyAvatar(MEMBER_A, '🐶', NOW);
+    repo.updateMyAvatar(MEMBER_A, '🐱', NOW);
+    repo.updateMyAvatar(MEMBER_A, '🦊', NOW - 5000);
+    expect(repo.getMemberProfile(MEMBER_A)).toMatchObject({ avatar: '🦊', updatedAt: NOW + 2 });
+
+    // 随后改昵称保留刚换的头像，资料昵称与本地昵称仍一致
+    expect(repo.renameMyMember(MEMBER_A, '新名字', NOW)?.avatar).toBe('🦊');
+    expect(repo.getMe()?.avatar).toBe('🦊');
+    expect(repo.getMemberProfile(MEMBER_A)).toMatchObject({
+      nickname: '新名字',
+      avatar: '🦊',
+      updatedAt: NOW + 3,
+    });
+  });
+
+  it('资料行缺失时顺手补建头像与当前昵称', () => {
+    const db = new NodeSqliteDriver();
+    migrate(db);
+    const repo = new Repositories(db);
+    seedMe(repo);
+    expect(repo.getMemberProfile(MEMBER_A)).toBeNull();
+
+    expect(repo.updateMyAvatar(MEMBER_A, '🐯', NOW)?.avatar).toBe('🐯');
+    expect(repo.getMemberProfile(MEMBER_A)).toMatchObject({
+      uuid: MEMBER_A,
+      memberId: MEMBER_A,
+      nickname: '苗苗',
+      avatar: '🐯',
+      updatedAt: NOW,
+      deletedAt: null,
+    });
+  });
+
+  it('非预设头像、改其他成员或本机无成员时拒绝，什么都不写', () => {
+    const db = new NodeSqliteDriver();
+    migrate(db);
+    const repo = new Repositories(db);
+
+    // 本机还没创建成员
+    expect(repo.updateMyAvatar(MEMBER_A, '🐶', NOW)).toBeNull();
+
+    seedMe(repo);
+    repo.saveMemberProfile({ ...profile(MEMBER_A, '苗苗', NOW), avatar: '🙂' });
+    repo.saveMemberProfile(profile(MEMBER_B, '对象', NOW));
+
+    for (const bad of ['🚀', '', 'abc']) {
+      expect(repo.updateMyAvatar(MEMBER_A, bad, NOW + 10)).toBeNull();
+    }
+    expect(repo.updateMyAvatar(MEMBER_B, '🐶', NOW + 10)).toBeNull();
+
+    expect(repo.getMe()?.avatar).toBe('🙂');
+    expect(repo.getMemberProfile(MEMBER_A)).toMatchObject({ avatar: '🙂', updatedAt: NOW });
+    expect(repo.getMemberProfile(MEMBER_B)?.avatar).toBe('🙂');
+  });
+
+  it('同步资料写入失败时整次换头像回滚，本机头像也不变', () => {
+    const db = new NodeSqliteDriver();
+    migrate(db);
+    const repo = new Repositories(db);
+    seedMe(repo);
+    repo.saveMemberProfile(profile(MEMBER_A, '苗苗', NOW));
+    db.exec(`
+      CREATE TRIGGER fail_avatar_update
+      BEFORE UPDATE ON member_profiles
+      BEGIN
+        SELECT RAISE(ABORT, 'avatar update failed');
+      END;
+    `);
+
+    expect(() => repo.updateMyAvatar(MEMBER_A, '🐨', NOW + 1)).toThrow('avatar update failed');
+    expect(repo.getMe()?.avatar).toBe('🙂');
+    expect(repo.getMemberProfile(MEMBER_A)).toMatchObject({ avatar: '🙂', updatedAt: NOW });
+  });
+
+  it('同步到对端后对方界面看到新头像，且更旧的笑脸资料不能把新头像覆盖回去', async () => {
+    const dbA = new NodeSqliteDriver();
+    const dbB = new NodeSqliteDriver();
+    migrate(dbA);
+    migrate(dbB);
+    const repoA = new Repositories(dbA);
+    const repoB = new Repositories(dbB);
+    seedMe(repoA);
+
+    // 对端手机 B 上先有旧资料（默认笑脸）
+    repoB.saveMe({ id: MEMBER_B, nickname: '对象', avatar: '😎', isMe: true, createdAt: NOW });
+    repoB.saveMemberProfile(profile(MEMBER_A, '苗苗', NOW - 50));
+
+    repoA.updateMyAvatar(MEMBER_A, '🦁', NOW);
+    const storeA = new SqliteSyncStore(dbA);
+    const storeB = new SqliteSyncStore(dbB);
+
+    const incoming = (await storeA.readAll('memberProfiles')) as MemberProfile[];
+    const firstMerge = mergeEntities(
+      (await storeB.readAll('memberProfiles')) as MemberProfile[],
+      incoming,
+    );
+    await storeB.upsertMany('memberProfiles', firstMerge.merged);
+
+    const profilesB = repoB.listMemberProfiles();
+    expect(memberDisplay(MEMBER_A, repoB.getMe(), profilesB).avatar).toBe('🦁');
+    expect(profilesB).toHaveLength(1);
+
+    // 迟到抵达的旧资料（updatedAt 更早）不能再把头像改回笑脸
+    const stale = incoming.map((p) => ({ ...p, avatar: '🙂', updatedAt: p.updatedAt - 100 }));
+    const staleMerge = mergeEntities(profilesB, stale);
+    expect(staleMerge.changed).toBe(0);
+    await storeB.upsertMany('memberProfiles', staleMerge.merged);
+    expect(repoB.getMemberProfile(MEMBER_A)?.avatar).toBe('🦁');
+  });
+
+  it('JSON 全量备份恢复后头像与资料一起还原', () => {
+    const dbA = new NodeSqliteDriver();
+    migrate(dbA);
+    const repoA = new Repositories(dbA);
+    seedMe(repoA);
+    repoA.updateMyAvatar(MEMBER_A, '🐧', NOW);
+
+    const backup = new BackupRepository(dbA).exportAll(NOW + 100, SCHEMA_VERSION);
+    const dbB = new NodeSqliteDriver();
+    migrate(dbB);
+    new BackupRepository(dbB).restore(backup, SCHEMA_VERSION);
+
+    const repoB = new Repositories(dbB);
+    expect(repoB.getMe()?.avatar).toBe('🐧');
+    expect(repoB.getMemberProfile(MEMBER_A)?.avatar).toBe('🐧');
   });
 });
 

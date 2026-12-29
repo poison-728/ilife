@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  DEFAULT_MEMBER_AVATAR,
+  MEMBER_AVATAR_OPTIONS,
   MEMBER_NICKNAME_MAX,
   familyMemberDisplays,
   memberDisplay,
   memberIdentityCandidates,
   memberShortName,
+  normalizeMemberAvatar,
   normalizeMemberNickname,
+  pickRandomMemberAvatar,
 } from '../src/domain/members';
 import { memberContributionsInPeriod } from '../src/domain/stats';
 import type { Ledger, Member, MemberProfile, Transaction } from '../src/domain/types';
@@ -74,6 +78,35 @@ describe('成员昵称：normalizeMemberNickname', () => {
     expect(normalizeMemberNickname('')).toBeNull();
     expect(normalizeMemberNickname('   ')).toBeNull();
     expect(normalizeMemberNickname('一二三四五六七八九十一二三')).toBeNull();
+  });
+});
+
+describe('成员头像：预设池、校验与随机选择', () => {
+  it('预设池有 36 款且不重复，默认头像在池内且都能通过校验', () => {
+    expect(MEMBER_AVATAR_OPTIONS).toHaveLength(36);
+    expect(new Set(MEMBER_AVATAR_OPTIONS).size).toBe(36);
+    expect(MEMBER_AVATAR_OPTIONS).toContain(DEFAULT_MEMBER_AVATAR);
+    for (const option of MEMBER_AVATAR_OPTIONS) {
+      expect(normalizeMemberAvatar(`  ${option} `)).toBe(option);
+      expect(option.length).toBeLessThanOrEqual(8);
+    }
+  });
+
+  it('拒绝非预设、空白或超长字符串，避免把头像列当任意文本用', () => {
+    for (const bad of ['', '   ', '🚀', 'abc', '🙂🙂🙂🙂🙂']) {
+      expect(normalizeMemberAvatar(bad)).toBeNull();
+    }
+  });
+
+  it('随机一个总是返回池内头像，且避开当前草稿；极端随机值也不越界', () => {
+    const first = MEMBER_AVATAR_OPTIONS[0]!;
+    expect(pickRandomMemberAvatar(first, () => 0)).not.toBe(first);
+    for (const r of [0, 0.5, 0.9999999, -1, 1, Number.NaN]) {
+      const picked = pickRandomMemberAvatar(first, () => r);
+      expect(MEMBER_AVATAR_OPTIONS).toContain(picked);
+      expect(picked).not.toBe(first);
+    }
+    expect(pickRandomMemberAvatar(null, () => 0)).toBe(MEMBER_AVATAR_OPTIONS[0]);
   });
 });
 

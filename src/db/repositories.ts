@@ -15,6 +15,7 @@ import type { Member, MemberProfile } from '../domain/types';
 import type { Account, Budget, Category, Goal, Ledger, Transaction } from '../domain/types';
 import {
   memberIdentityCandidates,
+  normalizeMemberAvatar,
   normalizeMemberNickname,
   type MemberIdentityCandidate,
 } from '../domain/members';
@@ -91,6 +92,38 @@ export class Repositories {
         memberId,
         nickname: normalized,
         avatar: oldProfile?.avatar || me.avatar || '🙂',
+      });
+      return nextMember;
+    });
+  }
+
+  /**
+   * 修改本机成员头像（预设 Emoji）。
+   *
+   * 与改名同一套安全口径：一个事务里同时改本地 `members` 与可同步的 `member_profiles`，
+   * 保留成员 ID、昵称与创建时间；`updatedAt` 严格大于旧资料，确保 LWW 把新头像推给对端。
+   * 头像不在预设池、目标不是当前本机成员时返回 null，不写任何数据。
+   */
+  updateMyAvatar(memberId: string, avatar: string, now: number): Member | null {
+    const normalized = normalizeMemberAvatar(avatar);
+    if (normalized === null) return null;
+
+    return this.db.transaction(() => {
+      const me = this.getMe();
+      if (me === null || me.id !== memberId) return null;
+
+      const oldProfile = this.getMemberProfile(memberId);
+      const updatedAt = Math.max(now, (oldProfile?.updatedAt ?? 0) + 1);
+      const nextMember: Member = { ...me, avatar: normalized };
+
+      this.saveMe(nextMember);
+      this.saveMemberProfile({
+        uuid: oldProfile?.uuid ?? memberId,
+        updatedAt,
+        deletedAt: null,
+        memberId,
+        nickname: me.nickname,
+        avatar: normalized,
       });
       return nextMember;
     });

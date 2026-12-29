@@ -2,7 +2,7 @@
   "expo": {
     "name": "Instant",
     "slug": "ilife-ledger",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "icon": "./assets/icon.png",
     "orientation": "portrait",
     "scheme": "ilife",
@@ -14,7 +14,7 @@
     },
     "android": {
       "package": "com.ilife.ledger",
-      "versionCode": 2,
+      "versionCode": 3,
       "edgeToEdgeEnabled": true,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",

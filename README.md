@@ -62,12 +62,12 @@
 | 顺序/阶段 | 范围 | 状态 |
 | --- | --- | --- |
 | 已完成 | M0、M1、M1+、M2 主流程、统计增强/搜索/日历/预算、M5、M3（含 AA 分摊与成员身份管理）、M4、深浅色主题 | ✅ 均已完成并真机验收（12-23 前确认） |
-| **第一阶段（当前）** | **B4 APK 安装链路 + 定期备份提醒** | 🟡 代码/脚本/自动化完成；备份提醒待真机验收，B4 待 Expo 登录出包并装机验收 |
+| **第一阶段（当前）** | **B4 APK 安装链路 + 定期备份提醒**（安装包同步带上后续小增强，如改名 `Instant`、新图标、更换头像） | 🟡 独立 APK 安装链路代码就绪（含 `projectId` 与云端 keystore）；定期备份提醒与更换头像待真机验收 |
 | **第二阶段** | **B3 同一成员分片并发验证**（同一成员身份的两台设备同时写同一 `<成员ID>-<年份>.json`，验证 412 冲突重试与收敛） | ⏳ 待办，排在第一阶段真机验收完成后 |
 | **第三阶段（M6）** | **真实使用观察期（2 周）**，记录同步稳定性、限流、对账一致性与定期备份执行情况 | ⏳ 待办，排在第二阶段后；起止日期在第一阶段后登记 |
 | 未排期 | AA 两人结算/还钱、桌面小组件、双视图并列等 | 本阶段不做，另行拍板后再进排期 |
 
-**代码量**：源码 69 文件（`src/` 67 + 入口 2），测试 26 文件 / **510 个通过**（另有 5 个需真实坚果云凭证的端到端用例在未给环境变量时跳过）。
+**代码量**：源码 69 文件（`src/` 67 + 入口 2），测试 26 文件 / **520 个通过**（另有 5 个需真实坚果云凭证的端到端用例在未给环境变量时跳过）。
 
 ### 家庭 AA 分摊（2026-12-23，已真机验收）
 
@@ -76,6 +76,15 @@
 - 个人账本里用一个自动的「家庭分摊」虚拟负债账户汇总这些份额，因此会计入个人账本的明细、搜索、月度统计、预算和净资产；家庭账本的总额不变，不会把两人的份额重复算成家庭支出。虚拟账户不出现在账户管理里，也不能手动改删。
 - 派生记录按「同名同类型分类路径」映射到个人账本的分类（家庭与个人账本的默认分类 uuid 不同）；个人账本没有对应分类时显示「未分类」。明细/搜索里家庭账目的「记账人」与「付款人」分开展示，派生记录有「家庭分摊」标记且不能编辑/删除。
 - 同步/备份：新增迁移 **v8**（交易表加 `paid_by_member_id`、`split_shares`），同步与 JSON 备份自动带上这两个字段；旧版 App 没升级时不会清空已存的分摊字段。新增 11 个专项测试，完整说明见计划书「M3」的 AA 分摊一节。
+
+### 更换我的头像（2026-12-29，代码完成，随 0.1.2 包交付待真机验收）
+
+- **入口**：**我的 → 顶部成员卡片**，直接点头像圆圈或右侧「换头像」按钮。
+- **面板**：36 款内置 Emoji 头像（表情 / 动物 / 食物与生活趣味，6 列宫格），带大头像预览与选中高亮；支持「随机一个」（自动避开当前草稿）、「取消」「保存头像」。纯点选不弹系统键盘，且与「修改昵称」「切换成员身份」面板互斥。
+- **数据与同步**：`Repositories.updateMyAvatar` 在一个事务里更新本地 `members.avatar` 与可同步的 `member_profiles.avatar`；`updatedAt = max(now, 旧值 + 1)` 严格递增保证 LWW 能推到对端；缺资料行会补建，失败整体回滚。成员 ID、昵称、创建时间和历史账目归属都不变；随后再改昵称也不会冲掉头像是专门测试锁住的。
+- **哪些位置跟着变**：成员卡、家庭账本成员名单、图表页「成员贡献」、记账页 AA 付款/分摊选择、切换成员身份列表（后几项读取 `memberDisplay` 的 `profile.avatar` / `self.avatar`）。对方手机需双方各同步一次后看到最新头像（对端没升级或不拉取同步时仍是旧头像）。
+- **边界（刻意不做照片头像）**：只收预设池内 Emoji（`normalizeMemberAvatar` 拒绝任意文本/超长串），不新增图片选择/压缩依赖，也不把几 MB 的照片 Base64 塞进云同步分片。数据存在既有 `avatar` 列（仍迁移 v8、无新同步实体、依赖仍 16）；JSON 备份与恢复自动保留头像。
+- **自动化**：`test/members.test.ts` 新增 3 个纯函数用例，`test/memberProfile.test.ts` 新增 7 个数据/事务/同步/备份用例；全量 **520 passed / 5 skipped（26 文件）**，Android Hermes 打包通过（836 modules）。
 
 ### 修改我的昵称（2026-12-23，已真机验收）
 
@@ -177,7 +186,7 @@ cd ilife
 npm install
 
 npm run typecheck    # 应零错误
-npm test             # 应 510 个通过（5 个真实云盘端到端用例跳过）
+npm test             # 应 520 个通过（5 个真实云盘端到端用例跳过）
 
 npx expo start       # 手机用 Expo Go 扫终端里的二维码
 ```
@@ -187,7 +196,7 @@ npx expo start       # 手机用 Expo Go 扫终端里的二维码
 ### 常用命令
 
 ```bash
-npm test                               # 全量测试（510 个通过，5 个端到端跳过）
+npm test                               # 全量测试（520 个通过，5 个端到端跳过）
 npx vitest run test/backupReminder.test.ts test/easConfig.test.ts  # 定期备份提醒与 EAS 配置专项
 npx vitest run test/split.test.ts      # 家庭 AA 分摊专项
 npx vitest run test/members.test.ts test/memberProfile.test.ts  # 成员显示、昵称修改与找回旧成员身份专项
@@ -301,9 +310,9 @@ Expo 会把它识别成 Expo Router 的路由目录。已改名为 `src/core/`�
   - `assets/adaptive-icon-monochrome.png`：1024×1024 透明单色层，供 Android 13+ 主题图标使用。
   - 配在 `app.json` 的 `expo.icon` 与 `expo.android.adaptiveIcon`（含 `backgroundColor`）；改完必须重新 `npm run build:apk` 才生效，Expo Go 图标不会变。
 
-**当前推荐安装包：`Instant` 0.1.1（versionCode 2）**：构建 `4c4b3118-cfec-48a5-9a03-8d3ac38ee10f`，状态 `finished`（2026-12-28 11:06 完成）。详情页：https://expo.dev/accounts/hong_m/projects/ilife-ledger/builds/4c4b3118-cfec-48a5-9a03-8d3ac38ee10f （同一 Expo 账号 `hong_m` 登录可见）。
-- 本包同时包含：**桌面名 `Instant`、暖米白+靛蓝 `I` 图标、首次欢迎页「欢迎使用 Instant」、定期备份提醒**。中途过渡构建 `a8ef6a9d…`（旧名「家庭账本」）和 `72438485…`（旧欢迎页文案）不用装。
-- 签名与包名不变：若已装过首个 `家庭账本` 测试包，**直接下载本包覆盖安装即可保留数据**；没装过则直接装本包。云端 keystore 已固定，后续重出包直接运行 `npm run build:apk`（`--non-interactive`，不会再弹模拟器安装提示；改原生配置/版本号时记得递增 `versionCode`）。
+**当前推荐安装包：`Instant` 0.1.2（versionCode 3，含更换头像）**：构建 `8be39ab7-9706-4e62-9910-2fb5e4ab077c`，状态 `finished`（2026-12-29 13:55 完成）。详情页：https://expo.dev/accounts/hong_m/projects/ilife-ledger/builds/8be39ab7-9706-4e62-9910-2fb5e4ab077c ；APK 直链：https://expo.dev/artifacts/eas/ExZqo0ebvcobqWEprjCgp8Jt-jUjHQq-pfAeyrDJhZE.apk 。
+- 本包同时包含：**桌面名 `Instant`、暖米白+靛蓝 `I` 图标、首次欢迎页「欢迎使用 Instant」、定期备份提醒、可更换头像（36 款 Emoji 预设）**。此前的 0.1.0 / 0.1.1 构建都不用再装。
+- 签名与包名不变：若已装过 `家庭账本` v1 或 `Instant` 0.1.1（versionCode 2），**直接下载本包覆盖安装即可保留数据**；没装过独立 APK 则直接装本包并从 Expo Go 按下方步骤迁移。云端 keystore 已固定，后续重出包直接运行 `npm run build:apk`（`--non-interactive`，不会再弹模拟器安装提示；每次发布记得递增 `versionCode`）。
 
 把本次 APK 下载链接（终端或 `npx eas-cli@28.5.0 build:view <构建ID>` 里的 `Application Archive URL`）发到安卓手机浏览器下载安装（系统提示时允许「安装未知应用」）；同一链接也可以发给对象。不需要电脑装 `adb` 或 Android Studio。
 3. **从 Expo Go 迁移数据（先做，别先卸载 Expo Go）**：
